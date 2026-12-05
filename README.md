@@ -381,16 +381,17 @@ The compatibility job runs Python tests on Ubuntu 22.04 and 24.04; the main job 
 
 ## AI Agents setup
 
-Open **AI Agents → Setup AI agents & skills**. The recommended preset (press `a`) selects Codex, RTK, Ponytail, Skills CLI, and the six current Coding Kit skills. Other coding agent CLIs are optional and never selected by the preset. Space toggles items, Enter reviews the exact plan, and Yes applies it. Dependencies are included automatically. Integrations and skill installs target Codex globally; use the existing per-agent integration actions for other agents. Existing executable installations are preserved. Antigravity remains discoverable and configurable when installed externally.
+Open **AI Agents → Setup AI agents & skills**. The recommended preset (press `a`) selects Codex, RTK, Ponytail, Skills CLI, and the six current Coding Kit skills. Other coding agent CLIs are optional and never selected by the preset. Space toggles items, Enter reviews the exact plan, and Yes applies it. Dependencies are included automatically. Integrations and skill installs target Codex globally; use the existing per-agent integration actions for other agents. Existing executable installations are preserved. OpenCode 2 and Google Antigravity CLI (agy) are optional installable resources. OpenCode 2 uses @opencode/cli with the existing opencode command; an existing V1 is preserved and requires explicit migration. AGY uses Google's native installer and its verified user-local binary can be updated with agy update. Its update status remains unknown without an independent upstream version check.
 
 ```bash
 devbox agent setup                            # preview preset
 devbox agent setup --yes                      # apply preset
 devbox agent setup codex skill:context-management # preview subset
 devbox agent setup copilot --yes              # optional CLI only
+devbox agent setup opencode agy --yes          # OpenCode 2 and Antigravity CLI
 ```
 
-Node.js and npm are prerequisites (Skills CLI needs Node.js >=22.20). The installer does not log in, configure authentication, automatically enable optional Coding Kit hooks, or upgrade existing CLIs. Packages and skills are downloaded from their upstream sources when explicitly confirmed. The preset uses explicit skill names and `-a codex`, never upstream `--all`.
+Node.js and npm are prerequisites for npm-based installs (Skills CLI needs Node.js >=22.20). AGY requires curl, not npm. The installer does not log in, configure authentication, automatically enable optional Coding Kit hooks, or upgrade existing CLIs. Packages and skills are downloaded from their upstream sources when explicitly confirmed. The preset uses explicit skill names and `-a codex`, never upstream `--all`.
 
 
 ### Unified resource workspaces

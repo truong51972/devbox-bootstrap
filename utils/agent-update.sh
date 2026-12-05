@@ -7,7 +7,7 @@ case "$1" in
     codex) package=@openai/codex ;;
     claude) package=@anthropic-ai/claude-code ;;
     copilot) package=@github/copilot ;;
-    opencode) package=opencode-ai ;;
+    opencode) package=@opencode/cli ;;
     gemini) package=@google/gemini-cli ;;
     *) exit 2 ;;
 esac
