@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 PACKAGES = {"codex": "@openai/codex", "claude": "@anthropic-ai/claude-code",
-            "copilot": "@github/copilot", "opencode": "opencode-ai",
+            "copilot": "@github/copilot", "opencode": "@opencode/cli",
             "gemini": "@google/gemini-cli", "skills-cli": "skills"}
 BINS = {"skills-cli": "skills"}
 
@@ -67,6 +67,13 @@ def native_route(key, binary):
         if key == "claude" and binary == home / ".local/bin/claude" and real.is_relative_to(home / ".local/share/claude/versions"):
             return Route("native", str(binary))
         if key == "opencode" and binary == home / ".opencode/bin/opencode" and real == binary:
+            current = read(str(binary), "--version")
+            if not current.removeprefix("v").startswith("2."):
+                return None
+            return Route("native", str(binary))
+        if (key == "agy" and binary == home / ".local/bin/agy"
+                and real == binary and real.is_file()
+                and os.access(real, os.W_OK) and os.access(binary.parent, os.W_OK)):
             return Route("native", str(binary))
     except (OSError, RuntimeError):
         pass
@@ -125,7 +132,7 @@ def execute(key, path, kind, prefix):
     if kind == "npm":
         argv = ["npm", "update", "--global", "--prefix", prefix, "--no-audit", "--no-fund", PACKAGES[key]]
     elif kind == "native":
-        argv = [path, "update"] if key == "claude" else [path, "upgrade"]
+        argv = [path, "update"] if key in ("claude", "agy") else [path, "upgrade"]
     elif kind == "pipx":
         argv = ["pipx", "upgrade", "uv"]
     elif kind == "cargo":

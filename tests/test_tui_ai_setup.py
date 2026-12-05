@@ -23,6 +23,14 @@ class AgentSetupTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 agent_setup.selection(keys)
 
+    def test_optional_new_agents(self):
+        for key, executable in (("opencode", "opencode"), ("agy", "agy")):
+            self.assertNotIn(key, agent_setup.DEFAULT)
+            self.assertEqual(agent_setup.BY_KEY[key].executable, executable)
+            self.assertEqual(agent_setup.selection((key,)), (key,))
+            self.assertEqual(agent_setup.plan((key,)).command[-1], key)
+        self.assertEqual(agent_setup.BY_KEY["opencode"].title, "OpenCode 2")
+
     def test_cli_preview_and_confirmation(self):
         with patch("tui.toolkit.cli.run") as run, patch("sys.stdout", new_callable=io.StringIO) as out:
             self.assertEqual(main(["agent", "setup"]), 0)

@@ -10,7 +10,7 @@ declare -A selected=()
 declare -a skills=()
 for key in "$@"; do
     case "$key" in
-        codex|claude|copilot|opencode|gemini|rtk|skills-cli|ponytail) ;;
+        codex|claude|copilot|opencode|agy|gemini|rtk|skills-cli|ponytail) ;;
         skill:context-management|skill:celery-worker|skill:dependency-injection|skill:drf-api-architecture|skill:python-monorepo-architecture|skill:system-prompt-builder)
             skills+=("${key#skill:}") ;;
         *) echo "Unsupported AI setup item: $key" >&2; exit 2 ;;
@@ -40,6 +40,10 @@ fi
 if (( needs_npm )); then
     command -v npm >/dev/null && command -v node >/dev/null || { echo 'Install Node.js and npm first.' >&2; exit 1; }
 fi
+if [[ -n "${selected[agy]:-}" ]] && ! command -v agy >/dev/null 2>&1; then
+    command -v curl >/dev/null || { echo 'Antigravity CLI requires curl.' >&2; exit 1; }
+    [[ ! -e "$HOME/.local/bin/agy" && ! -L "$HOME/.local/bin/agy" ]] || { echo 'Refusing to overwrite existing agy path.' >&2; exit 1; }
+fi
 install_cli() {
     local cli="$1" package="$2"
     [[ -n "${selected[$cli]:-}" ]] || return 0
@@ -57,7 +61,23 @@ install_cli() {
 install_cli codex @openai/codex
 install_cli claude @anthropic-ai/claude-code
 install_cli copilot @github/copilot
-install_cli opencode opencode-ai
+install_cli opencode @opencode/cli
+if [[ -n "${selected[opencode]:-}" ]]; then
+    oc_version="$(timeout 15 opencode --version)"
+    if [[ ! "$oc_version" =~ (^|[^[:alnum:].])v?2\.[0-9]+\.[0-9]+([^[:alnum:].]|$) ]]; then
+        echo 'OpenCode 2 not verified. Existing CLI preserved; migrate V1 explicitly before retrying.' >&2
+        exit 1
+    fi
+fi
+if [[ -n "${selected[agy]:-}" ]]; then
+    if command -v agy >/dev/null 2>&1; then
+        echo "Preserving existing agy: $(command -v agy)"
+    else
+        curl -fsSL --max-time 60 https://antigravity.google/cli/install.sh | timeout 300 bash
+        hash -r
+    fi
+    timeout 15 agy --version
+fi
 install_cli gemini @google/gemini-cli
 if [[ -n "${selected[skills-cli]:-}" ]]; then bash "$root/setup-ubuntu.sh" --only skills-cli; fi
 if [[ -n "${selected[rtk]:-}" ]]; then bash "$root/setup-ubuntu.sh" --only rtk --agents codex; fi

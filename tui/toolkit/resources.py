@@ -23,7 +23,7 @@ from . import binary_adoption
 from . import installed_managers
 
 NPM = {"codex": "@openai/codex", "claude": "@anthropic-ai/claude-code",
-       "copilot": "@github/copilot", "opencode": "opencode-ai",
+       "copilot": "@github/copilot", "opencode": "@opencode/cli",
        "gemini": "@google/gemini-cli", "skills-cli": "skills"}
 RELEASES = {"uv": "astral-sh/uv", "minikube": "kubernetes/minikube", "rtk": "rtk-ai/rtk"}
 VERSION = re.compile(r"(?<![\w.])v?(\d+\.\d+\.\d+)(?![\w.+-])")
@@ -165,6 +165,10 @@ def manager_args(row, route):
 def npm_probe(row):
     route = installed_managers.detect(row.key, row.path)
     installed = (route.version if route else "") or (version(command(row.path, "--version")) if row.path else "")
+    if row.key == "opencode" and installed and not installed.startswith("2."):
+        return replace(row, name="OpenCode (legacy)", installed_version=installed,
+                       update="Unknown", manager="Legacy CLI", can_update=False,
+                       evidence="Existing OpenCode preserved. Explicit migration to V2 required; no automatic replacement.")
     candidate = version(command("npm", "view", NPM[row.key], "version", "--fetch-retries=0", "--fetch-timeout=5000", timeout=7))
     return replace(row, manager=route.label if route else "Manager unrecognized",
                    ownership="Verified" if route else "Unverified", installed_version=installed,
@@ -369,6 +373,15 @@ def probe(row):
         return row
     if row.key in NPM:
         return npm_probe(row)
+    if row.key == "agy":
+        route = installed_managers.detect(row.key, row.path)
+        return replace(row, manager=route.label if route else "Manager unrecognized",
+                       installed_version=version(command(row.path, "--version")) if row.path else "",
+                       update="Unknown", can_update=bool(route),
+                       ownership="Verified" if route else "Unverified",
+                       update_command=manager_args(row, route),
+                       evidence=("Native updater available; no independent upstream version check."
+                                 if route else "External or unwritable installation; preserved."))
     if row.key.startswith("skill:"):
         return row  # Enriched in scan using one shared upstream tree request.
     if row.key == "ponytail":
