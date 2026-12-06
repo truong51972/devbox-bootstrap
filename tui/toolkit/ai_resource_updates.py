@@ -1,7 +1,7 @@
 """Targeted, read-only AI extension version discovery and explicit update.
 
 Codex is the workspace default. Never refresh unrelated marketplaces, enable
-disabled plugins, change pinned sources, or update all globally installed skills.
+disabled plugins or change pinned sources.
 """
 from __future__ import annotations
 
@@ -15,12 +15,8 @@ import subprocess
 import sys
 
 from tui.agent_status import tomllib
-from .agent_setup import SKILLS
 
-KIT = "truong51972/coding-kit"
 PONYTAIL = "dietrichgebert/ponytail"
-SKILL_NAMES = frozenset(name for name, _ in SKILLS)
-SHA = re.compile(r"^[0-9a-f]{40}$")
 SEMVER = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
 
 
@@ -67,62 +63,6 @@ def official_source(value, repo):
 
 def codex_home():
     return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").expanduser()
-
-
-def skill_path(name):
-    # Current Codex uses the shared user-global skills directory; older
-    # installs used CODEX_HOME/skills. Prefer the canonical Skills CLI path.
-    paths = (Path.home() / ".agents/skills" / name / "SKILL.md",
-             codex_home() / "skills" / name / "SKILL.md")
-    return next((p for p in paths if p.is_file()), paths[0])
-
-
-def skill_lock():
-    root = os.environ.get("XDG_STATE_HOME")
-    path = Path(root) / "skills/.skill-lock.json" if root else Path.home() / ".agents/.skill-lock.json"
-    data = read_json(path)
-    rows = data.get("skills")
-    return rows if isinstance(rows, dict) else {}
-
-
-def kit_entry(name, entries):
-    row = entries.get(name)
-    if not isinstance(row, dict):
-        return None
-    if (row.get("sourceType") != "github" or not official_source(row.get("source"), KIT)
-            or not official_source(row.get("sourceUrl"), KIT)
-            or row.get("ref") not in (None, "", "main")
-            or row.get("skillName") not in (None, name)
-            or row.get("skillPath") not in ("skills/" + name, "skills/" + name + "/SKILL.md")
-            or not SHA.fullmatch(str(row.get("skillFolderHash", "")))):
-        return None
-    return row
-
-
-def kit_tree():
-    raw = run_read("curl", "-fsSL", "--max-time", "8",
-                   "https://api.github.com/repos/truong51972/coding-kit/git/trees/main?recursive=1", timeout=10)
-    data = decode(raw)
-    entries = data.get("tree")
-    if data.get("truncated") is not False or not isinstance(entries, list):
-        return {}
-    return {r["path"]: r["sha"] for r in entries if isinstance(r, dict)
-            and r.get("type") == "tree" and isinstance(r.get("path"), str)
-            and SHA.fullmatch(str(r.get("sha", "")))}
-
-
-def skill_update(name, entries, tree):
-    entry = kit_entry(name, entries)
-    if name not in SKILL_NAMES or not skill_path(name).is_file():
-        return Update(reason="Global skill not installed.")
-    if not entry:
-        return Update(reason="Skill source, scope or revision not verified; preserve existing files.")
-    current = entry["skillFolderHash"]
-    latest = tree.get("skills/" + name, "")
-    if not latest:
-        return Update("Failed", installed=current, reason="Upstream skill revision unavailable; native updater can retry.", eligible=bool(shutil.which("skills")))
-    return Update("Current" if current == latest else "Available", current, latest,
-                  "Global Skills CLI lockfile and official Coding Kit folder revision.", bool(shutil.which("skills")))
 
 
 def ponytail_config():
@@ -208,21 +148,6 @@ def execute(key):
         if after.state != "Current" or not after.eligible:
             raise ValueError("Ponytail update not verified; restart Codex and inspect inventory.")
         print("Ponytail updated. Restart Codex and review /hooks trust.")
-    elif key.startswith("skill:") and key[6:] in SKILL_NAMES:
-        name = key[6:]
-        before = skill_update(name, skill_lock(), kit_tree())
-        if before.state == "Current":
-            print(name + " is already current.")
-            return
-        if not before.eligible:
-            raise ValueError("Coding Kit skill source/version not verified; refresh inventory.")
-        # Official CLI retains existing global placement and lockfile. Explicit
-        # skill name + global scope avoids unrelated skills and project updates.
-        subprocess.run(["skills", "update", name, "-g", "-y"], check=True, timeout=300, cwd=Path.home())
-        after = skill_update(name, skill_lock(), kit_tree())
-        if after.state != "Current" or not after.eligible:
-            raise ValueError("Skill update not verified; inspect Skills CLI inventory.")
-        print(name + " updated and lockfile revision verified.")
     else:
         raise ValueError("Unsupported AI resource.")
 

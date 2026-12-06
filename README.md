@@ -381,23 +381,23 @@ The compatibility job runs Python tests on Ubuntu 22.04 and 24.04; the main job 
 
 ## AI Agents setup
 
-Open **AI Agents → Setup AI agents & skills**. The recommended preset (press `a`) selects Codex, RTK, Ponytail, Skills CLI, and the six current Coding Kit skills. Other coding agent CLIs are optional and never selected by the preset. Space toggles items, Enter reviews the exact plan, and Yes applies it. Dependencies are included automatically. Integrations and skill installs target Codex globally; use the existing per-agent integration actions for other agents. Existing executable installations are preserved. Antigravity remains discoverable and configurable when installed externally.
+Open **AI Agents → Setup AI agents**. The recommended preset (press `a`) selects Codex, RTK, Ponytail, Skills CLI, and no individual skills. Other coding agent CLIs are optional and never selected by the preset. Space toggles items, Enter reviews the exact plan, and Yes applies it. Dependencies are included automatically. Integrations target Codex globally; use the existing per-agent integration actions for other agents. Existing executable installations are preserved. Antigravity remains discoverable and configurable when installed externally.
 
 ```bash
 devbox agent setup                            # preview preset
 devbox agent setup --yes                      # apply preset
-devbox agent setup codex skill:context-management # preview subset
+devbox agent setup codex graphify # preview subset
 devbox agent setup copilot --yes              # optional CLI only
 ```
 
-Node.js and npm are prerequisites (Skills CLI needs Node.js >=22.20). The installer does not log in, configure authentication, automatically enable optional Coding Kit hooks, or upgrade existing CLIs. Packages and skills are downloaded from their upstream sources when explicitly confirmed. The preset uses explicit skill names and `-a codex`, never upstream `--all`.
+Node.js and npm are prerequisites (Skills CLI needs Node.js >=22.20). The installer does not log in, configure authentication, upgrade existing CLIs. Packages are downloaded from their upstream sources when explicitly confirmed. Install and update skills directly with Skills CLI; Devbox does not maintain skill inventories.
 
 
 ### Unified resource workspaces
 
 Open **Development Tools** or **AI Agents** directly from Home. Space selects resources, A selects recommended missing/incomplete resources, U adds all verified safe updates, N clears, R refreshes, I shows details, E opens advanced actions, and Enter reviews the mixed plan. Dry run shows commands without executing them. Ctrl+K opens the command palette (including Favorites). Updates use verified ownership and available versions, not just executable presence. Unknown or external managers are not automatically updated; use Advanced for per-agent integration targets, profile preview and skill checks. APT availability reflects local indexes; the existing upgrade backend refreshes them during execution.
 
-Ponytail update detection verifies the enabled official unpinned Codex marketplace and active plugin version against the upstream manifest. U refreshes only that marketplace and plugin; restart Codex and review `/hooks` afterwards. Coding Kit update detection compares each installed global Skills CLI lockfile tree SHA to the official repository tree (one request); U invokes `skills update <name> -g -y` for only the selected names. Shared global skill directories can affect other agents using the same skill. External/pinned/untracked sources, missing metadata, and ambiguous versions remain Update unknown, not auto-updated. Other Ponytail agent targets remain available through Advanced.
+Ponytail update detection verifies the enabled official unpinned Codex marketplace and active plugin version against the upstream manifest. U refreshes only that marketplace and plugin; restart Codex and review `/hooks` afterwards. Skills are managed directly by Skills CLI. Other Ponytail agent targets remain available through Advanced.
 
 
 Resource status distinguishes `Manual update` (new release, no automatic ownership), `Check failed` (upstream query failed), and `Update unknown` (insufficient metadata). `M` on an eligible legacy kubectl/Minikube opens a separate confirmed adoption plan. Adoption verifies the exact official release SHA-256 for the installed version and architecture and records ownership without replacing the binary; `U` only selects verified automatic updates. APT checks resolve aliases and merged-/usr paths. Zsh checks the framework and autosuggestions Git upstream as well as APT.
@@ -412,3 +412,7 @@ Home groups Development Tools and AI Agents under Manage. The first Home row is 
 Self-update is available through Home Info (also searchable with Ctrl+K); Settings no longer duplicates it. CLI `devbox --update` and startup confirmation remain available.
 
 Info also displays the official repository URL (`https://github.com/truong51972/devbox-bootstrap`) without requiring network access or reading a custom checkout remote.
+
+### Agent lifecycle
+
+Use `D` or Delete on a verified agent installation to review uninstall. Credentials, settings, sessions and skills are preserved. Unknown providers remain blocked. Graphify is installed with `uv tool install graphifyy`; install uv first. OpenCode 2 uses `@opencode/cli`, while existing npm OpenCode 1 stays on its original provider. RTK legacy binaries at `~/.local/bin/rtk` can be adopted only after matching the executable inside a checksum-verified official release archive. The integration detail shows installed agents only.

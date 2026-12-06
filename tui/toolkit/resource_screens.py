@@ -37,7 +37,7 @@ class ResourceScreens:
             on_update=self.resource_updates, on_retry=self.resource_retry_checks, on_cycle=self.resource_cycle_filter,
             on_refresh=lambda: self.resource_refresh(force=True),
             on_details=self.resource_show_details, on_edit=self.resource_advanced,
-            on_adopt=self.resource_adopt,
+            on_adopt=self.resource_adopt, on_remove=self.resource_remove,
             get_columns=self._component_list_width)
         self.resource_detail_lexer = FragmentLexer()
         self.resource_detail = TextArea(lexer=self.resource_detail_lexer, read_only=True, focusable=True, scrollbar=True, wrap_lines=True)
@@ -203,6 +203,8 @@ class ResourceScreens:
                 + "  Recommended: " + ("Yes" if row.recommended else "Optional") + "\n"
                 + "  Action: " + (("Check & update" if row.retry_update else row.action) or ("M — Adopt verified binary" if row.can_adopt else "No automatic action")) + "\n\n"),
                ("class:muted", "  " + row.evidence + "\n")]
+        if row.uninstall_command:
+            out.append(("class:muted", "  D — Review uninstall (preserve configuration)\n"))
         if row.integrations:
             out.append(("class:section", "\n  AGENT INTEGRATIONS\n"))
             for integration in row.integrations:
@@ -251,6 +253,18 @@ class ResourceScreens:
         self.resource_advanced_parent = True
         self.open_toolkit("Coding Agents" if self.resource_scope == "ai" else "Environment")
 
+    def resource_remove(self):
+        if self.busy or (self.resource_task and not self.resource_task.done()):
+            self._notice("Wait for inventory to finish.")
+            return
+        row = next((r for r in self.resource_rows if r.key == self.resource_list.current_value), None)
+        if self.resource_scope != "ai" or not row or not row.uninstall_command:
+            self._notice("No verified uninstall provider for this resource.", style="class:warning")
+            return
+        self.resource_operations = (resources.Operation("Uninstall", row.key, row.name, row.uninstall_command),)
+        self.resource_plan_text.text = "UNINSTALL " + row.name + "\n" + row.path + "\n\nPreserve credentials, configuration, hooks, sessions and skills.\n" + shlex.join(row.uninstall_command)
+        self.resource_prepare_confirmation()
+
     def resource_adopt(self):
         if self.busy or (self.resource_task and not self.resource_task.done()):
             self._notice("Wait for inventory to finish.", style="class:warning")
@@ -278,7 +292,7 @@ class ResourceScreens:
         retry_count = sum(r.retry_update and r.key in self.resource_list.current_values for r in self.resource_rows)
         if retry_count:
             self.resource_plan_text.text += f"\n\nWarning: {retry_count} selected update candidates have no confirmed newer version; the provider will check again."
-        self.resource_plan_text.text += "\n\nUpdates use the original manager. Current tools can be explicitly checked. Legacy Kubernetes binaries are checksum-verified before replacement. Docker upgrades may restart the daemon.\nAI setup may install executable hooks; default target is global Codex.\nPonytail updates target Codex only; review /hooks after updating.\nSkill updates affect the named global skill (including agents sharing its directory)."
+        self.resource_plan_text.text += "\n\nUpdates use the original manager. Current tools can be explicitly checked. Legacy Kubernetes binaries are checksum-verified before replacement. Docker upgrades may restart the daemon.\nAI setup may install executable hooks; default target is global Codex.\nPonytail updates target Codex only; review /hooks after updating."
         self.resource_prepare_confirmation()
 
     def resource_confirm_action(self):

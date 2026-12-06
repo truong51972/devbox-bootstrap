@@ -23,7 +23,7 @@ from . import binary_adoption
 from . import installed_managers
 
 NPM = {"codex": "@openai/codex", "claude": "@anthropic-ai/claude-code",
-       "copilot": "@github/copilot", "opencode": "opencode-ai",
+       "copilot": "@github/copilot", "opencode": "@opencode/cli",
        "gemini": "@google/gemini-cli", "skills-cli": "skills"}
 RELEASES = {"uv": "astral-sh/uv", "minikube": "kubernetes/minikube", "rtk": "rtk-ai/rtk"}
 VERSION = re.compile(r"(?<![\w.])v?(\d+\.\d+\.\d+)(?![\w.+-])")
@@ -49,6 +49,7 @@ class Resource:
     ownership: str = "Unverified"
     can_adopt: bool = False
     update_command: tuple[str, ...] = ()
+    uninstall_command: tuple[str, ...] = ()
 
     @property
     def status(self):
@@ -126,20 +127,12 @@ def apt_newer(current, candidate):
         return "Unknown"
 
 
-def skill_path(key):
-    name = key.removeprefix("skill:")
-    return ai_updates.skill_path(name)
-
-
 def local_rows(scope):
     if scope == "ai":
         rows = []
         for item in ITEMS:
             path = shutil.which(item.executable) if item.executable else ""
-            if item.key.startswith("skill:"):
-                path = str(skill_path(item.key))
-                state = "Installed" if Path(path).is_file() else "Missing"
-            elif item.key == "ponytail":
+            if item.key == "ponytail":
                 state = "Checking"
             elif item.key == "rtk":
                 state = "Checking" if path else "Missing"
@@ -162,14 +155,40 @@ def manager_args(row, route):
             row.key, row.path, route.kind, route.prefix) if route else ()
 
 
+def uninstall_args(row, route):
+    if not route or route.kind not in ("npm", "uv-tool", "agy-native"):
+        return ()
+    return ("bash", str(ROOT / "utils/agent-uninstall.sh"), sys.executable,
+            row.key, row.path, route.kind, route.prefix)
+
+
+def graphify_probe(row):
+    route = installed_managers.detect(row.key, row.path)
+    installed = (route.version if route else "") or binary_version(row.key, row.path)
+    try:
+        raw = command("curl", "-fsSL", "--max-time", "6",
+                      "https://pypi.org/pypi/graphifyy/json", timeout=8)
+        candidate = version(json.loads(raw)["info"]["version"])
+    except (ValueError, TypeError, KeyError):
+        candidate = ""
+    return replace(row, manager=route.label if route else "External",
+                   ownership="Verified" if route else "Unmanaged",
+                   installed_version=installed, available_version=candidate,
+                   update=newer(installed, candidate) if candidate else "Failed",
+                   can_update=bool(route), update_command=manager_args(row, route),
+                   uninstall_command=uninstall_args(row, route),
+                   evidence="Verified isolated uv tool." if route else "Original provider unverified; preserved.")
+
+
 def npm_probe(row):
     route = installed_managers.detect(row.key, row.path)
     installed = (route.version if route else "") or (version(command(row.path, "--version")) if row.path else "")
-    candidate = version(command("npm", "view", NPM[row.key], "version", "--fetch-retries=0", "--fetch-timeout=5000", timeout=7))
+    candidate = version(command("npm", "view", route.package if route and route.package else NPM[row.key], "version", "--fetch-retries=0", "--fetch-timeout=5000", timeout=7))
     return replace(row, manager=route.label if route else "Manager unrecognized",
                    ownership="Verified" if route else "Unverified", installed_version=installed,
                    available_version=candidate, update=newer(installed, candidate) if candidate else "Failed",
                    can_update=bool(route), update_command=manager_args(row, route),
+                   uninstall_command=uninstall_args(row, route),
                    evidence=("Update through original manager; revalidated before execution." if route else
                              "Installed, but no supported writable update provider; active executable preserved.")
                    + (" Upstream query failed; verified providers can retry." if not candidate else ""))
@@ -369,8 +388,16 @@ def probe(row):
         return row
     if row.key in NPM:
         return npm_probe(row)
-    if row.key.startswith("skill:"):
-        return row  # Enriched in scan using one shared upstream tree request.
+    if row.key == "graphify":
+        return graphify_probe(row)
+    if row.key == "agy":
+        route = installed_managers.detect(row.key, row.path)
+        return replace(row, manager=route.label if route else "External",
+                       installed_version=binary_version(row.key, row.path),
+                       ownership="Verified" if route else "Unmanaged",
+                       can_update=bool(route), update_command=manager_args(row, route),
+                       uninstall_command=uninstall_args(row, route),
+                       evidence="Native updater checks latest version at execution." if route else "Unverified installation; preserved.")
     if row.key == "ponytail":
         info = ai_updates.ponytail_update()
         return replace(row, update=info.state, manager="Codex plugin manager",
@@ -396,9 +423,13 @@ def scan(scope, rows):
             matrix = agent_matrix()
             codex = next((r for r in matrix.agents if r.key == "codex"), None)
             enriched = []
+            agents = {a.key: a for a in matrix.agents}
             for row in rows:
+                if row.group == "AGENT CLIS" and row.key in agents:
+                    a = agents[row.key]
+                    row = replace(row, installation="Installed" if a.cli == "Available" else "Missing", path=a.path if a.cli == "Available" else "")
                 if row.key in ("rtk", "ponytail"):
-                    statuses = tuple(f"{a.name}: {getattr(a, row.key).state} — {getattr(a, row.key).reason}" for a in matrix.agents)
+                    statuses = tuple(f"{a.name}: {getattr(a, row.key).state} — {getattr(a, row.key).reason}" for a in matrix.agents if a.cli == "Available")
                     state = getattr(codex, row.key).state if codex else "Unavailable"
                     if row.key == "rtk":
                         # Binary lifecycle is independent of per-agent hook configuration.
@@ -410,19 +441,6 @@ def scan(scope, rows):
             rows = tuple(enriched)
         except (OSError, ValueError, RuntimeError):
             rows = tuple(replace(r, installation="Unverified") if r.installation == "Checking" else r for r in rows)
-    if scope == "ai":
-        entries = ai_updates.skill_lock()
-        tree = ai_updates.kit_tree() if any(r.key.startswith("skill:") and r.installation == "Installed" for r in rows) else {}
-        enriched = []
-        for row in rows:
-            if row.key.startswith("skill:") and row.installation == "Installed":
-                info = ai_updates.skill_update(row.key[6:], entries, tree)
-                row = replace(row, update=info.state, manager="Skills CLI (global)",
-                              installed_version=info.installed, available_version=info.candidate,
-                              evidence=info.reason, can_update=info.eligible,
-                              ownership="Verified" if info.eligible else "Unverified")
-            enriched.append(row)
-        rows = tuple(enriched)
     with ThreadPoolExecutor(max_workers=4) as pool:
         return tuple(pool.map(probe, rows))
 
@@ -465,7 +483,7 @@ def plan(scope, rows, keys):
             args = build_command("upgrade" if verb == "Update" else "install", [row.key])
             result.append(Operation(verb, row.key, row.name, tuple(args)))
         elif verb == "Update":
-            if row.key == "ponytail" or row.key.startswith("skill:"):
+            if row.key == "ponytail":
                 args = ("bash", str(ROOT / "utils/ai-resource-update.sh"), sys.executable, row.key)
             elif row.key in NPM and row.key != "skills-cli":
                 args = ("bash", str(ROOT / "utils/agent-update.sh"), row.key)

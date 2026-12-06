@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 PACKAGES = {"codex": "@openai/codex", "claude": "@anthropic-ai/claude-code",
-            "copilot": "@github/copilot", "opencode": "opencode-ai",
+            "copilot": "@github/copilot", "opencode": "@opencode/cli",
             "gemini": "@google/gemini-cli", "skills-cli": "skills"}
 BINS = {"skills-cli": "skills"}
 
@@ -18,11 +18,12 @@ class Route:
     kind: str
     prefix: str
     version: str = ""
+    package: str = ""
 
     @property
     def label(self):
         return {"npm": "npm global (" + self.prefix + ")", "native": "Native updater",
-                "pipx": "pipx", "cargo": "Cargo (official Git source)"}.get(self.kind, self.kind)
+                "pipx": "pipx", "uv-tool": "uv tool", "agy-native": "Antigravity installer", "cargo": "Cargo (official Git source)"}.get(self.kind, self.kind)
 
 
 def read(*args):
@@ -37,7 +38,10 @@ def npm_route(key, binary):
     if key not in PACKAGES or not binary.is_symlink() or binary.parent.name != "bin":
         return None
     prefix = binary.parent.parent
-    root = prefix / "lib/node_modules" / PACKAGES[key]
+    package = PACKAGES[key]
+    if key == "opencode" and not binary.resolve().is_relative_to(prefix / "lib/node_modules" / package):
+        package = "opencode-ai"
+    root = prefix / "lib/node_modules" / package
     try:
         target = binary.resolve(strict=True)
         if not target.is_relative_to(root.resolve(strict=True)):
@@ -45,14 +49,14 @@ def npm_route(key, binary):
         data = json.loads((root / "package.json").read_text())
         spec = data.get("bin")
         entry = spec.get(BINS.get(key, key)) if isinstance(spec, dict) else spec
-        if (data.get("name") != PACKAGES[key] or not isinstance(entry, str)
+        if (data.get("name") != package or not isinstance(entry, str)
                 or (root / entry).resolve(strict=True) != target):
             return None
         current = data.get("version")
         if not isinstance(current, str) or not current:
             return None
         if root.stat().st_uid == os.getuid() and os.access(root.parent, os.W_OK) and os.access(binary.parent, os.W_OK) and shutil.which("npm"):
-            return Route("npm", str(prefix), current)
+            return Route("npm", str(prefix), current, package)
     except (OSError, ValueError, TypeError, RuntimeError):
         pass
     return None
@@ -108,13 +112,45 @@ def cargo_route(key, binary):
     return None
 
 
+def graphify_route(key, binary):
+    if key != "graphify" or not shutil.which("uv"):
+        return None
+    try:
+        lines = read("uv", "tool", "list", "--show-paths").splitlines()
+        for i, line in enumerate(lines):
+            if not line.startswith("graphifyy v"):
+                continue
+            for entry in lines[i + 1:]:
+                if not entry.startswith("- "):
+                    break
+                if entry == "- graphify (" + str(binary) + ")" and binary.resolve(strict=True).stat().st_uid == os.getuid():
+                    return Route("uv-tool", str(binary), line.split()[1].removeprefix("v"))
+    except (OSError, ValueError, RuntimeError):
+        pass
+    return None
+
+
+def agy_route(key, binary):
+    # Only a binary installed by this Devbox has a removal receipt.
+    if key != "agy" or binary != Path.home() / ".local/bin/agy":
+        return None
+    try:
+        receipt = Path.home() / ".local/state/devbox-bootstrap/managed/agy"
+        if (not binary.is_symlink() and binary.is_file() and binary.stat().st_uid == os.getuid()
+                and not receipt.is_symlink() and receipt.read_text().strip() == str(binary)):
+            return Route("agy-native", str(binary))
+    except OSError:
+        pass
+    return None
+
+
 def detect(key, path):
     if not path or not Path(path).is_absolute():
         return None
     binary = Path(path)
     if binary.name != BINS.get(key, key):
         return None
-    return npm_route(key, binary) or native_route(key, binary) or pipx_route(key, binary) or cargo_route(key, binary)
+    return npm_route(key, binary) or native_route(key, binary) or pipx_route(key, binary) or cargo_route(key, binary) or graphify_route(key, binary) or agy_route(key, binary)
 
 
 def execute(key, path, kind, prefix):
@@ -123,9 +159,13 @@ def execute(key, path, kind, prefix):
     if active != path or not route or (route.kind, route.prefix) != (kind, prefix):
         raise ValueError("Active installation or update provider changed; refresh and review.")
     if kind == "npm":
-        argv = ["npm", "update", "--global", "--prefix", prefix, "--no-audit", "--no-fund", PACKAGES[key]]
+        argv = ["npm", "update", "--global", "--prefix", prefix, "--no-audit", "--no-fund", route.package or PACKAGES[key]]
     elif kind == "native":
         argv = [path, "update"] if key == "claude" else [path, "upgrade"]
+    elif kind == "uv-tool":
+        argv = ["uv", "tool", "upgrade", "graphifyy"]
+    elif kind == "agy-native":
+        argv = [path, "update"]
     elif kind == "pipx":
         argv = ["pipx", "upgrade", "uv"]
     elif kind == "cargo":
@@ -138,11 +178,37 @@ def execute(key, path, kind, prefix):
     print("Update command completed using " + route.label)
 
 
+def uninstall(key, path, kind, prefix):
+    active = shutil.which(BINS.get(key, key))
+    route = detect(key, active)
+    if active != path or not route or (route.kind, route.prefix) != (kind, prefix):
+        raise ValueError("Active installation changed; refresh and review.")
+    if kind == "npm":
+        subprocess.run(["npm", "uninstall", "--global", "--prefix", prefix,
+                        route.package or PACKAGES[key]], check=True, timeout=300, stdin=subprocess.DEVNULL)
+    elif kind == "uv-tool" and key == "graphify":
+        subprocess.run(["uv", "tool", "uninstall", "graphifyy"], check=True, timeout=300, stdin=subprocess.DEVNULL)
+    elif kind == "agy-native" and key == "agy":
+        Path(path).unlink()
+        (Path.home() / ".local/state/devbox-bootstrap/managed/agy").unlink()
+    else:
+        raise ValueError("Uninstall provider not supported.")
+    if Path(path).exists() or Path(path).is_symlink():
+        raise ValueError("Reviewed executable still exists; inspect installation.")
+    print("Reviewed installation removed; configuration and sessions preserved.")
+    if shutil.which(BINS.get(key, key)):
+        print("Another installation is on PATH; refresh inventory.")
+
+
 def main():
-    if len(sys.argv) != 5 or os.geteuid() == 0:
+    removing = len(sys.argv) == 6 and sys.argv[1] == "--uninstall"
+    if (not removing and len(sys.argv) != 5) or os.geteuid() == 0:
         return 2
     try:
-        execute(*sys.argv[1:])
+        if removing:
+            uninstall(*sys.argv[2:])
+        else:
+            execute(*sys.argv[1:])
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         print("Update failed: " + str(exc), file=sys.stderr)
         return 1
