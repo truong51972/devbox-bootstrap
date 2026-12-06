@@ -42,6 +42,25 @@ class InstalledManagerTests(unittest.TestCase):
         self.assertFalse(row.bulk_update)
         self.assertEqual(plan("ai", (row,), ["codex"])[0].command, ("true",))
 
+    def test_uninstall_is_exact_and_revalidated(self):
+        route = m.Route("npm", "/user", "1.0.0", "@openai/codex")
+        with patch.object(m.shutil, "which", side_effect=["/user/bin/codex", None]), patch.object(m, "detect", return_value=route), patch.object(m.subprocess, "run") as run:
+            m.uninstall("codex", "/user/bin/codex", "npm", "/user", "@openai/codex")
+            self.assertEqual(run.call_args.args[0], ["npm", "uninstall", "--global", "--prefix", "/user", "@openai/codex"])
+        with patch.object(m.shutil, "which", return_value="/user/bin/codex"), patch.object(m, "detect", return_value=route), patch.object(m.subprocess, "run") as run:
+            with self.assertRaises(ValueError):
+                m.uninstall("codex", "/user/bin/codex", "npm", "/user", "other")
+            run.assert_not_called()
+
+    def test_graphify_uv_provider(self):
+        with TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "graphify"
+            binary.touch()
+            with patch.object(m.shutil, "which", return_value="/usr/bin/uv"), patch.object(m, "read", return_value=f"graphifyy v1.2.3 ({tmp})\n- graphify ({binary})"):
+                route = m.detect("graphify", str(binary))
+            self.assertEqual(route.kind, "uv-tool")
+            self.assertEqual(route.package, "graphifyy")
+
     def test_changed_route_is_rejected(self):
         with patch.object(m.shutil, "which", return_value="/changed/codex"), patch.object(m, "detect", return_value=None), patch.object(m.subprocess, "run") as run:
             with self.assertRaises(ValueError):

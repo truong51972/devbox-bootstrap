@@ -4,6 +4,9 @@ from unittest.mock import patch
 
 from tui.app import DevboxTUI
 from tui.toolkit.resources import Resource, plan, newer
+from tui.toolkit import resources
+from tui.toolkit.inventory_models import AgentMatrix, AgentRow
+from tui.agent_status import PluginStatus
 
 
 class ResourceManagerTests(unittest.TestCase):
@@ -41,6 +44,20 @@ class ResourceManagerTests(unittest.TestCase):
         self.assertEqual(newer("1.9.0", "1.10.0"), "Available")
         self.assertEqual(newer("2.0.0", "1.0.0"), "Current")
         self.assertEqual(newer("1.0.0", ""), "Unknown")
+
+    def test_integration_details_only_show_available_agents(self):
+        installed = PluginStatus("codex", "Installed", "hook", "Configured")
+        missing = PluginStatus("claude", "Unavailable", "PATH", "CLI not installed")
+        snapshot = AgentMatrix(PluginStatus("rtk", "Installed", "binary", "/bin/rtk"), (
+            AgentRow("codex", "Codex", "Available", "/bin/codex", installed, installed),
+            AgentRow("claude", "Claude", "Unavailable", "", missing, missing),
+        ))
+        rows = (Resource("rtk", "RTK", "AGENT TOOLS", True, "Checking"),
+                Resource("claude", "Claude", "AGENT CLIS", False, "Installed"))
+        with patch.object(resources, "agent_matrix", return_value=snapshot), patch.object(resources, "probe", side_effect=lambda row: row):
+            result = resources.scan("ai", rows)
+        self.assertEqual(result[0].integrations, ("Codex: Installed — Configured",))
+        self.assertEqual(result[1].installation, "Missing")
 
     def test_unknown_can_retry_verified_provider(self):
         row = Resource("uv", "uv", "TOOLS", True, "Installed", update="Unknown", can_update=True)

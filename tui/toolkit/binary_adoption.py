@@ -1,4 +1,4 @@
-"""Explicitly adopt only official legacy kubectl/Minikube release binaries."""
+"""Explicitly adopt official legacy RTK, kubectl and Minikube release binaries."""
 from __future__ import annotations
 
 import hashlib
@@ -70,7 +70,10 @@ def rtk_release_digest(path, version, arch):
                     members = [m for m in tar.getmembers() if m.isfile() and Path(m.name).name in ("rtk", "rtk-oss")]
                     if len(members) != 1:
                         continue
-                    with tar.extractfile(members[0]) as stream:
+                    stream = tar.extractfile(members[0])
+                    if stream is None:
+                        continue
+                    with stream:
                         actual = hashlib.sha256()
                         for block in iter(lambda: stream.read(1024 * 1024), b""):
                             actual.update(block)
@@ -126,7 +129,7 @@ def main():
         return 2
     try:
         adopt(sys.argv[1], sys.argv[2])
-    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+    except (ValueError, OSError, subprocess.SubprocessError, tarfile.TarError) as exc:
         print("Adoption refused: " + str(exc), file=sys.stderr)
         return 1
     return 0

@@ -6,7 +6,7 @@ import shutil
 from .workflows import Workflow
 
 ROOT = Path(__file__).resolve().parents[2]
-EXTENSIONS = frozenset(("rtk", "ponytail", "skills-cli", "graphify"))
+EXTENSIONS = frozenset(("rtk", "ponytail", "skills-cli"))
 @dataclass(frozen=True)
 class SetupItem:
     key: str
@@ -23,10 +23,10 @@ ITEMS = (
     SetupItem("opencode", "OpenCode", "AGENT CLIS", "Optional OpenCode 2 CLI (@opencode/cli).", False, "opencode"),
     SetupItem("gemini", "Gemini CLI", "AGENT CLIS", "Optional Gemini CLI.", False, "gemini"),
     SetupItem("agy", "Antigravity CLI", "AGENT CLIS", "Official Antigravity CLI; user-local installer.", False, "agy"),
-    SetupItem("graphify", "Graphify", "AGENT TOOLS", "Codebase graph CLI; isolated uv tool.", False, "graphify"),
     SetupItem("rtk", "RTK", "AGENT TOOLS", "Configure token optimization for Codex only.", True, "rtk"),
     SetupItem("skills-cli", "Skills CLI", "AGENT TOOLS", "User-local Vercel Skills CLI.", True, "skills"),
     SetupItem("ponytail", "Ponytail", "AGENT TOOLS", "Install Codex plugin with lifecycle hooks.", True),
+    SetupItem("graphify", "Graphify", "AGENT TOOLS", "Codebase graph CLI; isolated uv tool.", False, "graphify"),
 )
 BY_KEY = {item.key: item for item in ITEMS}
 DEFAULT = tuple(item.key for item in ITEMS if item.default)

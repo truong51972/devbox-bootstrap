@@ -156,10 +156,10 @@ def manager_args(row, route):
 
 
 def uninstall_args(row, route):
-    if not route or route.kind not in ("npm", "uv-tool", "agy-native"):
+    if not route or route.kind not in ("npm", "uv-tool", "agy-native", "native", "pipx"):
         return ()
     return ("bash", str(ROOT / "utils/agent-uninstall.sh"), sys.executable,
-            row.key, row.path, route.kind, route.prefix)
+            row.key, row.path, route.kind, route.prefix, route.package)
 
 
 def graphify_probe(row):
@@ -177,7 +177,7 @@ def graphify_probe(row):
                    update=newer(installed, candidate) if candidate else "Failed",
                    can_update=bool(route), update_command=manager_args(row, route),
                    uninstall_command=uninstall_args(row, route),
-                   evidence="Verified isolated uv tool." if route else "Original provider unverified; preserved.")
+                   evidence="Verified isolated tool installation." if route else "Original provider unverified; preserved.")
 
 
 def npm_probe(row):
@@ -427,7 +427,13 @@ def scan(scope, rows):
             for row in rows:
                 if row.group == "AGENT CLIS" and row.key in agents:
                     a = agents[row.key]
-                    row = replace(row, installation="Installed" if a.cli == "Available" else "Missing", path=a.path if a.cli == "Available" else "")
+                    if a.cli == "Available":
+                        row = replace(row, installation="Installed", path=a.path)
+                    else:
+                        route = installed_managers.detect(row.key, a.path) if a.path else None
+                        row = replace(row, installation="Unverified" if a.path else "Missing", path=a.path,
+                                      evidence="Launcher is present but CLI is unavailable." if a.path else "",
+                                      uninstall_command=uninstall_args(replace(row, path=a.path), route))
                 if row.key in ("rtk", "ponytail"):
                     statuses = tuple(f"{a.name}: {getattr(a, row.key).state} — {getattr(a, row.key).reason}" for a in matrix.agents if a.cli == "Available")
                     state = getattr(codex, row.key).state if codex else "Unavailable"
@@ -436,7 +442,8 @@ def scan(scope, rows):
                         state = matrix.binary.state
                     if state == "Unavailable":
                         state = "Missing" if not codex or codex.cli == "Unavailable" else "Unverified"
-                    row = replace(row, installation=state, integrations=statuses)
+                    row = replace(row, installation=state, integrations=statuses,
+                                  path=matrix.binary.reason if row.key == "rtk" and state == "Installed" else row.path)
                 enriched.append(row)
             rows = tuple(enriched)
         except (OSError, ValueError, RuntimeError):

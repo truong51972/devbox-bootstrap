@@ -292,7 +292,7 @@ class ResourceScreens:
         retry_count = sum(r.retry_update and r.key in self.resource_list.current_values for r in self.resource_rows)
         if retry_count:
             self.resource_plan_text.text += f"\n\nWarning: {retry_count} selected update candidates have no confirmed newer version; the provider will check again."
-        self.resource_plan_text.text += "\n\nUpdates use the original manager. Current tools can be explicitly checked. Legacy Kubernetes binaries are checksum-verified before replacement. Docker upgrades may restart the daemon.\nAI setup may install executable hooks; default target is global Codex.\nPonytail updates target Codex only; review /hooks after updating."
+        self.resource_plan_text.text += "\n\nUpdates use the original manager. Current tools can be explicitly checked. Legacy RTK and Kubernetes binaries are checksum-verified before replacement. Docker upgrades may restart the daemon.\nAI setup may install executable hooks; default target is global Codex.\nPonytail updates target Codex only; review /hooks after updating."
         self.resource_prepare_confirmation()
 
     def resource_confirm_action(self):

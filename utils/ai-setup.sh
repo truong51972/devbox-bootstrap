@@ -23,6 +23,13 @@ devbox_acquire_lock
 cd "$HOME"
 # Check prerequisites for the full plan before changing anything.
 needs_npm=0
+if [[ -n "${selected[graphify]:-}" ]] && ! command -v graphify >/dev/null; then
+    command -v uv >/dev/null || { echo 'Graphify requires uv; install uv in Development Tools first.' >&2; exit 1; }
+fi
+if [[ -n "${selected[agy]:-}" ]] && ! command -v agy >/dev/null; then
+    command -v curl >/dev/null || { echo 'Antigravity installation requires curl.' >&2; exit 1; }
+    [[ ! -e "$HOME/.local/bin/agy" && ! -L "$HOME/.local/bin/agy" ]] || { echo 'Refusing to overwrite existing agy path.' >&2; exit 1; }
+fi
 for cli in codex claude copilot opencode gemini; do
     if [[ -n "${selected[$cli]:-}" ]] && ! command -v "$cli" >/dev/null 2>&1; then needs_npm=1; fi
 done
@@ -59,7 +66,6 @@ if [[ -n "${selected[skills-cli]:-}" ]]; then bash "$root/setup-ubuntu.sh" --onl
 if [[ -n "${selected[rtk]:-}" ]]; then bash "$root/setup-ubuntu.sh" --only rtk --agents codex; fi
 if [[ -n "${selected[ponytail]:-}" ]]; then bash "$root/setup-ubuntu.sh" --only ponytail --agents codex; fi
 if [[ -n "${selected[graphify]:-}" ]]; then
-    command -v uv >/dev/null || { echo 'Graphify requires uv; install uv in Development Tools first.' >&2; exit 1; }
     if ! command -v graphify >/dev/null; then timeout 300 uv tool install graphifyy; fi
     timeout 15 graphify --version
 fi
@@ -71,7 +77,8 @@ if [[ -n "${selected[agy]:-}" ]]; then
         timeout 300 bash "$tmp"
         if [[ -f "$HOME/.local/bin/agy" && ! -L "$HOME/.local/bin/agy" ]]; then
             mkdir -p "$HOME/.local/state/devbox-bootstrap/managed"
-            printf "%s\\n" "$HOME/.local/bin/agy" > "$HOME/.local/state/devbox-bootstrap/managed/agy"
+            sha256sum "$HOME/.local/bin/agy" | awk '{print $1}' > "$HOME/.local/state/devbox-bootstrap/managed/agy.sha256"
+            chmod 600 "$HOME/.local/state/devbox-bootstrap/managed/agy.sha256"
         fi
         rm -f -- "$tmp"
         trap - EXIT
