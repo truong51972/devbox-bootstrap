@@ -157,6 +157,7 @@ class KeyboardList:
         on_edit: Callable[[], None] | None = None,
         on_update: Callable[[], None] | None = None,
         on_adopt: Callable[[], None] | None = None,
+        on_remove: Callable[[], None] | None = None,
         on_cycle: Callable[[], None] | None = None,
         on_retry: Callable[[], None] | None = None,
     ) -> None:
@@ -181,7 +182,7 @@ class KeyboardList:
             ("/", "Filter", on_filter), ("i", "Details", on_details),
             ("x", "Actions", on_related), ("s", "Sort", on_sort),
             ("f", "Favorite", on_favorite), ("e", "Edit", on_edit),
-            ("v", "Raw", on_raw), ("m", "Adopt", on_adopt),
+            ("v", "Raw", on_raw), ("m", "Adopt", on_adopt), ("D", "Uninstall", on_remove),
             ("t", "Theme", on_theme), ("d", "Dry-run", on_dry),
             ("q", "Quit", on_quit),
         ):
@@ -268,6 +269,12 @@ class KeyboardList:
             @kb.add("e")
             def _edit(_event):
                 on_edit()
+
+        if on_remove:
+            @kb.add("D")
+            @kb.add("delete")
+            def _remove(_event):
+                on_remove()
 
         if on_adopt:
             @kb.add("m")

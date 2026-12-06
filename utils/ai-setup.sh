@@ -7,18 +7,14 @@ shift
 (( $# )) || { echo 'Choose at least one setup item.' >&2; exit 2; }
 (( EUID != 0 )) || { echo 'Run AI setup as a regular user.' >&2; exit 2; }
 declare -A selected=()
-declare -a skills=()
 for key in "$@"; do
     case "$key" in
-        codex|claude|copilot|opencode|gemini|rtk|skills-cli|ponytail) ;;
-        skill:context-management|skill:celery-worker|skill:dependency-injection|skill:drf-api-architecture|skill:python-monorepo-architecture|skill:system-prompt-builder)
-            skills+=("${key#skill:}") ;;
+        codex|claude|copilot|opencode|gemini|agy|graphify|rtk|skills-cli|ponytail) ;;
         *) echo "Unsupported AI setup item: $key" >&2; exit 2 ;;
     esac
     [[ -z "${selected[$key]:-}" ]] || { echo "Duplicate item: $key" >&2; exit 2; }
     selected[$key]=1
 done
-if (( ${#skills[@]} )); then selected[codex]=1; selected[skills-cli]=1; fi
 if [[ -n "${selected[rtk]:-}${selected[ponytail]:-}" ]]; then selected[codex]=1; fi
 export PATH="$PATH:$HOME/.local/bin"
 # shellcheck source=utils/operation-lock.sh
@@ -27,6 +23,13 @@ devbox_acquire_lock
 cd "$HOME"
 # Check prerequisites for the full plan before changing anything.
 needs_npm=0
+if [[ -n "${selected[graphify]:-}" ]] && ! command -v graphify >/dev/null; then
+    command -v uv >/dev/null || { echo 'Graphify requires uv; install uv in Development Tools first.' >&2; exit 1; }
+fi
+if [[ -n "${selected[agy]:-}" ]] && ! command -v agy >/dev/null; then
+    command -v curl >/dev/null || { echo 'Antigravity installation requires curl.' >&2; exit 1; }
+    [[ ! -e "$HOME/.local/bin/agy" && ! -L "$HOME/.local/bin/agy" ]] || { echo 'Refusing to overwrite existing agy path.' >&2; exit 1; }
+fi
 for cli in codex claude copilot opencode gemini; do
     if [[ -n "${selected[$cli]:-}" ]] && ! command -v "$cli" >/dev/null 2>&1; then needs_npm=1; fi
 done
@@ -57,13 +60,29 @@ install_cli() {
 install_cli codex @openai/codex
 install_cli claude @anthropic-ai/claude-code
 install_cli copilot @github/copilot
-install_cli opencode opencode-ai
+install_cli opencode @opencode/cli
 install_cli gemini @google/gemini-cli
 if [[ -n "${selected[skills-cli]:-}" ]]; then bash "$root/setup-ubuntu.sh" --only skills-cli; fi
 if [[ -n "${selected[rtk]:-}" ]]; then bash "$root/setup-ubuntu.sh" --only rtk --agents codex; fi
 if [[ -n "${selected[ponytail]:-}" ]]; then bash "$root/setup-ubuntu.sh" --only ponytail --agents codex; fi
-if (( ${#skills[@]} )); then
-    # Never use upstream --all, which would install for every supported agent.
-    timeout 300 skills add truong51972/coding-kit --skill "${skills[@]}" -g -a codex -y
+if [[ -n "${selected[graphify]:-}" ]]; then
+    if ! command -v graphify >/dev/null; then timeout 300 uv tool install graphifyy; fi
+    timeout 15 graphify --version
 fi
-echo 'AI setup commands completed. Restart the agent and inspect integration/skill inventory. Login and runtime hook trust are not verified.'
+if [[ -n "${selected[agy]:-}" ]]; then
+    if ! command -v agy >/dev/null; then
+        tmp="$(mktemp)"
+        trap 'rm -f -- "$tmp"' EXIT
+        curl -fsSL --max-time 60 https://antigravity.google/cli/install.sh -o "$tmp"
+        timeout 300 bash "$tmp"
+        if [[ -f "$HOME/.local/bin/agy" && ! -L "$HOME/.local/bin/agy" ]]; then
+            mkdir -p "$HOME/.local/state/devbox-bootstrap/managed"
+            sha256sum "$HOME/.local/bin/agy" | awk '{print $1}' > "$HOME/.local/state/devbox-bootstrap/managed/agy.sha256"
+            chmod 600 "$HOME/.local/state/devbox-bootstrap/managed/agy.sha256"
+        fi
+        rm -f -- "$tmp"
+        trap - EXIT
+    fi
+    timeout 15 agy --version
+fi
+echo 'AI setup commands completed. Restart the agent and inspect integration inventory. Login and runtime hook trust are not verified.'
