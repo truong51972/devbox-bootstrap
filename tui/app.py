@@ -1243,10 +1243,19 @@ class DevboxTUI(ToolkitScreens, DevboxViews):
 
         @kb.add("tab", filter=Condition(lambda: self.screen in ("identity", "identity_setup")), eager=True)
         def _switch_identity_focus(_event):
-            targets = ([self.identity_actions.window, self.identity_report] if self.screen == "identity"
-                       else [self.identity_app_id, self.identity_key, self.identity_setup_choices.window])
-            index = next((i for i, target in enumerate(targets) if self.app.layout.has_focus(target)), 0)
-            self.app.layout.focus(targets[(index + 1) % len(targets)])
+            self.identity_focus(1)
+
+        @kb.add("s-tab", filter=Condition(lambda: self.screen in ("identity", "identity_setup")), eager=True)
+        def _reverse_identity_focus(_event):
+            self.identity_focus(-1)
+
+        @kb.add("c-s", filter=Condition(lambda: self.screen == "identity_setup" and not self.busy), eager=True)
+        def _save_identity(_event):
+            self.identity_setup_submit(force=True)
+
+        @kb.add("c-space", filter=Condition(lambda: self.screen == "identity_setup" and self.app.layout.has_focus(self.identity_key)), eager=True)
+        def _complete_identity_path(_event):
+            self.identity_key.buffer.start_completion(select_first=False)
 
         @kb.add("tab", filter=Condition(lambda: self.screen == "devbox_info"), eager=True)
         def _switch_devbox_info_focus(_event):

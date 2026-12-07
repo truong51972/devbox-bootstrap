@@ -4,6 +4,8 @@ from __future__ import annotations
 import asyncio
 import subprocess
 
+from prompt_toolkit.completion import PathCompleter
+from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.layout import HSplit
 from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.widgets import TextArea
@@ -23,36 +25,70 @@ class IdentityScreens:
         self.identity_report = TextArea(read_only=True, focusable=True, scrollbar=True, wrap_lines=True)
         self._bind_text(self.identity_report)
         self.identity_app_id = TextArea(multiline=False, height=1)
-        self.identity_key = TextArea(multiline=False, height=1)
+        self.identity_key = TextArea(multiline=False, height=1, completer=PathCompleter(expanduser=True), complete_while_typing=False)
+        for field in (self.identity_app_id, self.identity_key):
+            bindings = KeyBindings()
+            @bindings.add("enter", eager=True)
+            def _next(_event):
+                self.identity_focus(1)
+            @bindings.add("escape", eager=True)
+            def _back(_event):
+                self.back()
+            field.control.key_bindings = bindings
         self.identity_setup_choices = KeyboardList([
             Entry("cancel", "Cancel — no changes"), Entry("apply", "Save GitHub App configuration"),
         ], on_enter=self.identity_setup_submit, on_back=self.back, on_help=self._show_help,
             on_change=self._invalidate, get_columns=self.columns)
         self.identity_remove_choices = KeyboardList([
-            Entry("cancel", "Cancel — no changes"), Entry("remove", "Remove local configuration, managed PEM and cache"),
+            Entry("cancel", "Cancel — no changes"), Entry("remove", "Remove local config, managed PEM, cache and wrappers"),
         ], on_enter=self.identity_remove_submit, on_back=self.back, on_help=self._show_help,
             on_change=self._invalidate, get_columns=self.columns)
 
     def build_identity_views(self):
         self.views["identity"] = self._page("Agent Identity", HSplit([
-            self._text(self.identity_summary, height=6), self._divider(),
+            self._text(self.identity_summary, height=9), self._divider(),
             self.identity_actions.window, self._divider(), self.identity_report,
         ]), "↑↓ Choose  Enter Open  R Refresh  Tab Report  Esc Back")
         self.identity_actions.window.height = Dimension(min=3, preferred=7)
         self.views["identity_setup"] = self._page("Agent Identity / Setup", HSplit([
-            self._text(lambda: "  GitHub App ID (numeric)", height=1), self.identity_app_id,
-            self._text(lambda: "  Private key (.pem) path — mode 0600", height=1), self.identity_key,
+            self._text(lambda: self.identity_field_label("GitHub App ID (numeric)", self.identity_app_id), height=1), self.identity_app_id,
+            self._text(lambda: self.identity_field_label("Private key (.pem) path — mode 0600", self.identity_key), height=1), self.identity_key,
             self._text(lambda: "  Devbox copies the PEM into private storage (0600). External source stays in place.", height=2),
             self.identity_setup_choices.window,
-        ]), "Tab Next field  Enter Confirm on choice  Esc Back")
+        ]), "Tab/Shift+Tab Focus  Enter Next/Confirm  Ctrl+Space Complete PEM  Ctrl+S Save  Esc Back")
         self.views["identity_remove"] = self._page("Agent Identity / Remove", HSplit([
-            self._text(lambda: "  Remove local configuration, managed PEM and cache. Preserve the external source PEM and GitHub App installation.", height=3),
+            self._text(lambda: "  Remove local configuration, managed PEM, cache and wrappers. Preserve the external source PEM and GitHub App installation.", height=3),
             self.identity_remove_choices.window,
         ]), "↑↓ Choose  Enter Confirm  Esc Back")
 
+    def identity_field_label(self, label, widget):
+        focused = self.app.layout.has_focus(widget)
+        return [("class:focus" if focused else "class:body", ("› " if focused else "  ") + label)]
+
+    def identity_focus(self, direction):
+        targets = ([self.identity_actions.window, self.identity_report] if self.screen == "identity"
+                   else [self.identity_app_id, self.identity_key, self.identity_setup_choices.window])
+        index = next((i for i, target in enumerate(targets) if self.app.layout.has_focus(target)), 0)
+        self.app.layout.focus(targets[(index + direction) % len(targets)])
+        self._invalidate()
+
     def identity_summary(self):
-        return [("class:body", "  " + safe_text(self.identity_local).replace("\n", "\n  ") + "\n"),
-                ("class:muted", "  Authentication: " + self.identity_state)]
+        out = []
+        lines = safe_text(self.identity_local).splitlines()
+        lines.append("Authentication: " + self.identity_state)
+        for line in lines:
+            label, sep, value = line.partition(": ")
+            style = "class:muted"
+            if value in ("Configured", "Managed by Devbox", "Installed", "Valid", "Passed", "Agent"):
+                style = "class:installed"
+            elif value.startswith(("Invalid", "Configuration invalid", "Failed", "Conflict", "Missing")):
+                style = "class:error"
+            elif value in ("Not configured", "Import required", "Repair required", "Not checked"):
+                style = "class:warning"
+            elif value in ("Checking…", "Applying…"):
+                style = "class:running"
+            out.extend([("class:body", "  " + label + sep), (style, value + "\n")])
+        return out
 
     def identity_refresh(self):
         if self.busy:
@@ -63,8 +99,9 @@ class IdentityScreens:
             self.identity_local = "Agent Identity: Configuration invalid — " + str(exc)
         current = self.identity_actions.current_value
         self.identity_actions.entries = [
-            Entry("test", "Test connection", description="Discover installed repositories and verify App access."),
+            Entry("test", "Test integration", description="Verify authentication, Git/GH dispatch and SSH rewrite."),
             Entry("setup", "Setup / Reconfigure"),
+            Entry("repair", "Repair integration", description="Install or refresh Devbox-owned Git/GH wrappers."),
             Entry("remove", "Remove identity"),
         ]
         self.identity_actions.index = next((i for i, row in enumerate(self.identity_actions.entries)
@@ -100,12 +137,14 @@ class IdentityScreens:
                 pass
             self.identity_setup_choices.index = 0
             self.navigate("identity_setup", self.identity_app_id)
+        elif key == "repair":
+            self.identity_start("repair")
         elif key == "remove":
             self.identity_remove_choices.index = 0
             self.navigate("identity_remove", self.identity_remove_choices.window)
 
-    def identity_setup_submit(self):
-        if self.identity_setup_choices.current_value != "apply":
+    def identity_setup_submit(self, force=False):
+        if not force and self.identity_setup_choices.current_value != "apply":
             self.identity_back()
             return
         try:
@@ -137,12 +176,12 @@ class IdentityScreens:
     async def identity_execute(self, action, *args):
         try:
             if action == "test":
-                result = await asyncio.to_thread(identity.diagnose, *args, cwd=self.toolkit_cwd)
+                result = await asyncio.to_thread(identity.integration_test, *args, cwd=self.toolkit_cwd)
                 self.identity_state = "Passed" if result.ok else "Failed"
                 self.identity_report.text = safe_text(result.report)
                 self._notice(self.identity_state, style="class:installed" if result.ok else "class:error")
             else:
-                fn = identity.setup if action == "setup" else identity.remove
+                fn = {"setup": identity.setup, "repair": identity.repair, "remove": identity.remove}[action]
                 result = await asyncio.to_thread(fn, *args, **({"cwd": self.toolkit_cwd} if action == "setup" else {}))
                 self.identity_state = "Not checked"
                 self.identity_report.text = safe_text(result)
