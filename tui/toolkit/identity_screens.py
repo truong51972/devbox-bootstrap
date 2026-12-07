@@ -16,7 +16,6 @@ from .native import safe_text
 class IdentityScreens:
     def init_identity(self):
         self.identity_state = "Not checked"
-        self.identity_repositories = ()
         self.identity_local = ""
         self.identity_actions = KeyboardList([], on_enter=self.identity_action, on_back=self.back,
             on_help=self._show_help, on_change=self._invalidate, on_refresh=self.identity_refresh,
@@ -67,7 +66,7 @@ class IdentityScreens:
             Entry("test", "Test connection", description="Discover installed repositories and verify App access."),
             Entry("setup", "Setup / Reconfigure"),
             Entry("remove", "Remove identity"),
-        ] + [Entry("repo:" + repo, repo, "SELECT REPOSITORY") for repo in self.identity_repositories]
+        ]
         self.identity_actions.index = next((i for i, row in enumerate(self.identity_actions.entries)
                                             if row.key == current), 0)
         self._invalidate()
@@ -90,8 +89,6 @@ class IdentityScreens:
         key = self.identity_actions.current_value
         if key == "test":
             self.identity_start("test", None)
-        elif key and key.startswith("repo:"):
-            self.identity_start("test", key[5:])
         elif key == "setup":
             self.identity_app_id.text = ""
             self.identity_key.text = ""
@@ -140,12 +137,10 @@ class IdentityScreens:
     async def identity_execute(self, action, *args):
         try:
             if action == "test":
-                result = await asyncio.to_thread(identity.diagnose, *args)
-                self.identity_state = "Passed" if result.ok is True else "Failed" if result.ok is False else "Select repository"
-                if args[0] is None or not self.identity_repositories:
-                    self.identity_repositories = result.repositories
+                result = await asyncio.to_thread(identity.diagnose, *args, cwd=self.toolkit_cwd)
+                self.identity_state = "Passed" if result.ok else "Failed"
                 self.identity_report.text = safe_text(result.report)
-                self._notice(self.identity_state, style="class:error" if result.ok is False else "class:installed" if result.ok else "class:body")
+                self._notice(self.identity_state, style="class:installed" if result.ok else "class:error")
             else:
                 fn = identity.setup if action == "setup" else identity.remove
                 result = await asyncio.to_thread(fn, *args)
@@ -160,6 +155,4 @@ class IdentityScreens:
         finally:
             self.busy = False
             self.identity_refresh()
-            if self.identity_state == "Select repository" and self.identity_repositories:
-                self.identity_actions.index = 3
             self._invalidate()

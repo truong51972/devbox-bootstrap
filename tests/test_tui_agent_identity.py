@@ -84,12 +84,17 @@ class IdentityTests(unittest.TestCase):
     @patch.object(ai, "key_path")
     @patch.object(ai, "app_jwt", return_value="jwt")
     @patch.object(ai, "api")
-    def test_discover_multiple_repositories(self, api, jwt, key):
+    @patch.object(ai, "token_for", return_value="scoped-secret")
+    @patch.object(ai, "preferred_repo", return_value="owner/b")
+    def test_discover_multiple_repositories(self, preferred, token, api, jwt, key):
         api.side_effect = [{"id": 123, "slug": "soren"}, [{"id": 22}],
                            {"token": "discovery-secret", "expires_at": "2099-01-01T00:00:00Z"},
-                           {"repositories": [{"full_name": "owner/b"}, {"full_name": "owner/a"}]}]
-        result = ai.diagnose()
-        self.assertIsNone(result.ok)
+                           {"repositories": [{"full_name": "owner/b"}, {"full_name": "owner/a"}]},
+                           {"id": 22}, {"full_name": "owner/b"}]
+        result = ai.diagnose(cwd="/work")
+        self.assertTrue(result.ok)
+        self.assertIn("owner/b (current repository)", result.report)
+        token.assert_called_once_with("owner/b", fresh=True, jwt="jwt", installation={"id": 22})
         self.assertEqual(result.repositories, ("owner/a", "owner/b"))
         self.assertNotIn("discovery-secret", result.report)
         self.assertEqual(api.call_args_list[2].args[2], {"permissions": {"metadata": "read"}})
@@ -106,21 +111,35 @@ class IdentityTests(unittest.TestCase):
         self.assertIn("FAIL  Installation discovery", result.report)
         self.assertIn("HTTP 404", result.report)
 
+    @patch.object(ai, "key_path")
+    @patch.object(ai, "app_jwt", return_value="jwt")
+    @patch.object(ai, "token_for", return_value="scoped-secret")
+    @patch.object(ai, "api")
+    def test_discovery_without_git_directory(self, api, token, jwt, key):
+        api.side_effect = [{"id": 123, "slug": "soren"}, [{"id": 22}],
+                           {"token": "discovery-secret", "expires_at": "2099-01-01T00:00:00Z"},
+                           {"repositories": [{"full_name": "owner/b"}, {"full_name": "owner/a"}]},
+                           {"id": 22}, {"full_name": "owner/a"}]
+        result = ai.diagnose()
+        self.assertTrue(result.ok)
+        self.assertIn("owner/a (representative accessible repository)", result.report)
+        token.assert_called_once_with("owner/a", fresh=True, jwt="jwt", installation={"id": 22})
+
     @patch.object(ai, "status", return_value="Agent Identity: Configured")
     def test_tui_main_menu_and_diagnostic_result(self, status):
         app = DevboxTUI()
         self.assertIn("agent_identity", [entry.key for entry in app.menu.entries])
         app.open_menu("agent_identity")
         self.assertEqual(app.screen, "identity")
-        with patch.object(ai, "diagnose", return_value=ai.Diagnostic(None, "Select a repository", ("owner/a", "owner/b"))):
+        with patch.object(ai, "diagnose", return_value=ai.Diagnostic(True, "PASS  Repository access — owner/a", ("owner/a", "owner/b"))):
             asyncio.run(app.identity_execute("test", None))
-        self.assertIn("repo:owner/a", [entry.key for entry in app.identity_actions.entries])
-        self.assertEqual(app.identity_state, "Select repository")
+        self.assertEqual([entry.key for entry in app.identity_actions.entries], ["test", "setup", "remove"])
+        self.assertEqual(app.identity_state, "Passed")
         with patch.object(ai, "diagnose", return_value=ai.Diagnostic(False, "FAIL  Installation token — HTTP 403", ("owner/a",))):
             asyncio.run(app.identity_execute("test", "owner/a"))
         self.assertEqual(app.identity_state, "Failed")
         self.assertIn("HTTP 403", app.identity_report.text)
-        self.assertIn("repo:owner/b", [entry.key for entry in app.identity_actions.entries])
+        self.assertEqual([entry.key for entry in app.identity_actions.entries], ["test", "setup", "remove"])
         app.back()
         self.assertEqual(app.screen, "home")
 

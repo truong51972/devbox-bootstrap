@@ -199,7 +199,7 @@ def token_for(repo, fresh=False, *, jwt=None, installation=None):
 
 @dataclass(frozen=True)
 class Diagnostic:
-    ok: bool | None
+    ok: bool
     report: str
     repositories: tuple[str, ...] = ()
 
@@ -233,8 +233,22 @@ def discover_repositories(jwt, installations):
     return tuple(sorted(repos))
 
 
-def diagnose(repo=None):
-    """Read-only GitHub checks. No Git cwd or remote lookup, no writes to repositories."""
+def preferred_repo(cwd):
+    """Optional Git origin hint, never an authentication prerequisite."""
+    try:
+        result = subprocess.run(["git", "-C", str(cwd), "remote", "get-url", "origin"],
+                                capture_output=True, text=True, timeout=5)
+        if result.returncode:
+            return None
+        url = result.stdout.strip()
+        match = re.fullmatch(r"(?:git@github\.com:|ssh://git@github\.com/)([\w.-]+/[\w.-]+?)(?:\.git)?/?", url, re.ASCII)
+        return validate_repo(match.group(1)) if match else remote_repo(url)
+    except (ValueError, OSError, subprocess.SubprocessError):
+        return None
+
+
+def diagnose(repo=None, *, cwd=None):
+    """Read-only App checks; current repository is an optional selection hint only."""
     lines = []
     repositories = ()
     stage = "Local configuration"
@@ -265,9 +279,10 @@ def diagnose(repo=None):
                 raise ValueError("No accessible repository found. Check installation and repository access.")
             lines.append(f"PASS  Installation discovery — {len(installations)} installation(s)")
             lines.append(f"PASS  Repository discovery — {len(repositories)} repository(s)")
-            if len(repositories) > 1:
-                return Diagnostic(None, "\n".join(lines + ["Select a repository to finish testing."]), repositories)
-            repo = repositories[0]
+            hint = preferred_repo(cwd) if cwd else None
+            repo = hint if hint in repositories else repositories[0]
+            lines.append("INFO  Test target — " + repo + " (current repository)" if repo == hint else
+                         "INFO  Test target — " + repo + " (representative accessible repository)")
             stage = "Installation discovery"
             installation = api("/repos/" + repo + "/installation", jwt)
             if installation.get("suspended_at"):
@@ -448,13 +463,8 @@ def main(argv=None, cwd=None):
         elif opt.action == "status":
             print(status())
         elif opt.action == "test":
-            result = diagnose(opt.repo)
+            result = diagnose(opt.repo, cwd=cwd)
             print(result.report)
-            if result.ok is None:
-                for repo in result.repositories:
-                    print("  " + repo)
-                print("Run devbox agent identity test OWNER/REPO to select a repository.")
-                return 2
             return 0 if result.ok else 1
         elif opt.action == "env":
             print(environment(cwd))
