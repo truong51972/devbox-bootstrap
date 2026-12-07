@@ -3,6 +3,8 @@ import asyncio
 import io
 import json
 import os
+import shutil
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -20,6 +22,10 @@ class IdentityTests(unittest.TestCase):
         self.root_patch = patch.object(ai, "root", return_value=self.directory)
         self.root_patch.start()
         self.addCleanup(self.root_patch.stop)
+        self.wrappers = Path(self.tmp.name) / "bin"
+        patcher = patch.object(ai, "wrapper_dir", return_value=self.wrappers)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         ai.private_dir(self.directory)
         self.managed = ai.copy_private_key(self.source_pem("fixture.pem"), self.directory)
         self.cfg = {"app_id": 123, "key_path": str(self.managed), "managed_key": True, "login": "soren[bot]",
@@ -28,7 +34,9 @@ class IdentityTests(unittest.TestCase):
 
     def test_repo_validation(self):
         self.assertEqual(ai.remote_repo("https://github.com/Owner/Repo.git"), "owner/repo")
-        for bad in ("git@github.com:owner/repo.git", "https://secret@github.com/o/r",
+        self.assertEqual(ai.remote_repo("git@github.com:owner/repo.git"), "owner/repo")
+        self.assertEqual(ai.remote_repo("ssh://git@github.com/owner/repo.git"), "owner/repo")
+        for bad in ("git@other.example:owner/repo.git", "https://secret@github.com/o/r",
                     "https://github.com.evil/o/r"):
             with self.assertRaises(ValueError):
                 ai.remote_repo(bad)
@@ -45,16 +53,11 @@ class IdentityTests(unittest.TestCase):
         self.assertEqual(ai.token_for("owner/repo", fresh=True), "new")
         self.assertEqual((self.directory / "tokens.json").stat().st_mode & 0o777, 0o600)
 
-    @patch.object(ai, "current_repo", return_value="owner/repo")
-    def test_env_no_token_and_no_global_config(self, current):
-        (self.directory / "bin").mkdir()
-        (self.directory / "bin" / "gh").touch()
-        with patch.dict(os.environ, {"PATH": "/usr/bin", "GIT_CONFIG_COUNT": "0"}):
-            out = ai.environment(".")
-        self.assertIn("unset GH_TOKEN GITHUB_TOKEN", out)
-        self.assertIn("GIT_CONFIG_COUNT=3", out)
-        self.assertIn("GIT_SSH_COMMAND=/bin/false", out)
-        self.assertIn("GIT_AUTHOR_EMAIL=", out)
+    def test_env_compatibility_only_activates_flag(self):
+        self.setup_mocked(self.source_pem())
+        out = ai.environment(".")
+        self.assertIn("export DEVBOX_AGENT=1", out)
+        self.assertNotIn("GIT_AUTHOR_EMAIL", out)
         self.assertNotIn("private-key", out)
 
     @patch.object(ai, "token_for", return_value="secret")
@@ -132,15 +135,15 @@ class IdentityTests(unittest.TestCase):
         self.assertIn("agent_identity", [entry.key for entry in app.menu.entries])
         app.open_menu("agent_identity")
         self.assertEqual(app.screen, "identity")
-        with patch.object(ai, "diagnose", return_value=ai.Diagnostic(True, "PASS  Repository access — owner/a", ("owner/a", "owner/b"))):
+        with patch.object(ai, "integration_test", return_value=ai.Diagnostic(True, "PASS  Repository access — owner/a", ("owner/a", "owner/b"))):
             asyncio.run(app.identity_execute("test", None))
-        self.assertEqual([entry.key for entry in app.identity_actions.entries], ["test", "setup", "remove"])
+        self.assertEqual([entry.key for entry in app.identity_actions.entries], ["test", "setup", "repair", "remove"])
         self.assertEqual(app.identity_state, "Passed")
-        with patch.object(ai, "diagnose", return_value=ai.Diagnostic(False, "FAIL  Installation token — HTTP 403", ("owner/a",))):
+        with patch.object(ai, "integration_test", return_value=ai.Diagnostic(False, "FAIL  Installation token — HTTP 403", ("owner/a",))):
             asyncio.run(app.identity_execute("test", "owner/a"))
         self.assertEqual(app.identity_state, "Failed")
         self.assertIn("HTTP 403", app.identity_report.text)
-        self.assertEqual([entry.key for entry in app.identity_actions.entries], ["test", "setup", "remove"])
+        self.assertEqual([entry.key for entry in app.identity_actions.entries], ["test", "setup", "repair", "remove"])
         app.back()
         self.assertEqual(app.screen, "home")
 
@@ -177,9 +180,13 @@ class IdentityTests(unittest.TestCase):
         moved = source.with_name("original-moved.pem")
         source.rename(moved)
         self.assertIn("Managed by Devbox", ai.status())
+        self.assertTrue(ai.owned_wrapper(self.wrappers / "git"))
+        self.assertTrue(ai.owned_wrapper(self.wrappers / "gh"))
         self.assertEqual(ai.config()["key_path"], str(managed))
         ai.remove()
         self.assertFalse(managed.exists())
+        self.assertFalse((self.wrappers / "git").exists())
+        self.assertFalse((self.wrappers / "gh").exists())
         self.assertTrue(moved.exists())
 
     def test_reconfigure_rotates_owned_key_but_keeps_external_sources(self):
@@ -248,6 +255,60 @@ class IdentityTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.setup_mocked(source)
         self.assertEqual(list((self.directory / "credentials").glob("*.pem")), [self.managed])
+
+    def test_human_passthrough_preserves_argv_and_environment(self):
+        original = Path(self.tmp.name) / "original-git"
+        original.write_text('#!/bin/sh\nprintf "%s|%s|%s" "$1" "$2" "$GH_TOKEN"\n')
+        original.chmod(0o700)
+        ai.install_wrappers({"git": str(original), "gh": str(original)})
+        result = subprocess.run([str(self.wrappers / "git"), "space arg", "second"],
+                                env=dict(os.environ, DEVBOX_AGENT="0", GH_TOKEN="human-fixture"),
+                                capture_output=True, text=True, check=True)
+        self.assertEqual(result.stdout, "space arg|second|human-fixture")
+
+    def test_wrapper_conflict_is_not_overwritten(self):
+        self.wrappers.mkdir()
+        foreign = self.wrappers / "git"
+        foreign.write_text("foreign")
+        with self.assertRaisesRegex(ValueError, "Refusing to overwrite"):
+            ai.install_wrappers({"git": "/bin/true", "gh": "/bin/true"})
+        self.assertEqual(foreign.read_text(), "foreign")
+        ai.remove_wrappers()
+        self.assertTrue(foreign.exists())
+
+    def test_real_git_ssh_rewrite_with_C_and_unchanged_origin(self):
+        git = shutil.which("git")
+        work = Path(self.tmp.name) / "work"
+        subprocess.run([git, "init", "-q", str(work)], check=True)
+        subprocess.run([git, "-C", str(work), "remote", "add", "origin", "git@github.com:Owner/Repo.git"], check=True)
+        subprocess.run([git, "-C", str(work), "remote", "set-url", "--push", "origin", "ssh://git@github.com/Owner/Repo.git"], check=True)
+        cwd = self.tmp.name
+        args = ["-C", str(work), "var", "GIT_AUTHOR_IDENT"]
+        env = ai.git_environment(self.cfg, git, args, cwd)
+        self.assertEqual(env["DEVBOX_IDENTITY_REPO"], "owner/repo")
+        self.assertEqual(env["GIT_ALLOW_PROTOCOL"], "https")
+        self.assertEqual(env["GIT_AUTHOR_NAME"], "soren[bot]")
+        for flags in ([], ["--push"]):
+            cmd = [git, "-C", str(work), "remote", "get-url", *flags, "origin"]
+            self.assertTrue(subprocess.check_output(cmd, text=True, env=env).startswith("https://github.com/"))
+            self.assertFalse(subprocess.check_output(cmd, text=True).startswith("https://github.com/"))
+        ident = subprocess.check_output([git, *args], cwd=cwd, env=env, text=True)
+        self.assertTrue(ident.startswith("soren[bot] <"))
+
+    def test_gh_explicit_repository_detection(self):
+        self.assertEqual(ai.gh_repo(["pr", "list", "-R", "github.com/Owner/Repo"], ".", self.cfg), "owner/repo")
+        self.assertEqual(ai.gh_repo(["api", "repos/Other/Repo/issues"], ".", self.cfg), "other/repo")
+        with self.assertRaises(ValueError):
+            ai.gh_repo(["api", "repos/Other/Repo/issues", "-R", "owner/repo"], ".", self.cfg)
+        with self.assertRaises(ValueError):
+            ai.gh_repo(["api", "--hostname", "example.com"], ".", self.cfg)
+
+    def test_agent_dispatch_does_not_fallback_on_failure(self):
+        cfg = dict(self.cfg, git="/bin/true", gh="/bin/true")
+        with patch.object(ai, "config", return_value=cfg), patch.object(ai, "token_for", side_effect=RuntimeError("denied")), patch.object(ai.os, "execve") as execute:
+            with self.assertRaises(RuntimeError):
+                ai.dispatch("gh", "/bin/true", ["api", "repos/owner/repo"], ".")
+            execute.assert_not_called()
 
     def test_remove_preserves_shim(self):
         (self.directory / "bin").mkdir()

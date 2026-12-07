@@ -27,14 +27,14 @@ from urllib.parse import quote
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 REPO_RE = re.compile(r"[\w.-]+/[\w.-]+", re.ASCII)
-REMOTE_RE = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+?)(?:\.git)?/?", re.ASCII)
+REMOTE_RE = re.compile(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([\w.-]+/[\w.-]+?)(?:\.git)?/?", re.ASCII)
 SCRIPT = Path(__file__).resolve()
 REFRESH_MARGIN = 300
 MAX_KEY_BYTES = 128 * 1024
 
 
 def root():
-    return Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))).expanduser().absolute() / "devbox-bootstrap" / "agent-identity"
+    return Path((os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config"))).expanduser().absolute() / "devbox-bootstrap" / "agent-identity"
 
 
 def private_dir(path):
@@ -207,21 +207,41 @@ def validate_repo(value):
 def remote_repo(url):
     match = REMOTE_RE.fullmatch(url.strip())
     if not match:
-        raise ValueError("Agent Identity requires an HTTPS github.com origin without embedded credentials.")
+        raise ValueError("Agent Identity requires a github.com HTTPS or SSH remote without embedded credentials.")
     return validate_repo(match.group(1))
 
 
-def current_repo(cwd):
-    def remote(*flags):
-        result = subprocess.run(["git", "-C", str(cwd), "remote", "get-url", *flags, "origin"],
-                                capture_output=True, text=True, timeout=5)
-        if result.returncode:
+def current_repo(cwd, *, git=None, prefix=(), env=None):
+    return origin_details(cwd, git=git, prefix=prefix, env=env)[0]
+
+
+def git_output(git, args, cwd, env=None, *, optional=False):
+    result = subprocess.run([git, *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=10)
+    if result.returncode:
+        if optional:
+            return []
+        raise ValueError("Git origin discovery failed. Check the worktree and origin.")
+    return result.stdout.splitlines()
+
+
+def origin_details(cwd, *, git=None, prefix=(), env=None):
+    git = git or original_binary("git")
+    def urls(*flags):
+        values = git_output(git, [*prefix, "remote", "get-url", *flags, "--all", "origin"], cwd, env)
+        if not values:
             raise ValueError("A Git worktree with an origin remote is required.")
-        return remote_repo(result.stdout)
-    repo = remote()
-    if remote("--push") != repo:
+        return values
+    effective = urls() + urls("--push")
+    repo = remote_repo(effective[0])
+    if any(remote_repo(url) != repo for url in effective):
         raise ValueError("Origin fetch and push must target the same GitHub repository.")
-    return repo
+    # Include raw config URLs as well as URLs rewritten by the user's existing config.
+    raw = []
+    for key in ("remote.origin.url", "remote.origin.pushurl"):
+        raw.extend(git_output(git, [*prefix, "config", "--get-all", key], cwd, env, optional=True))
+    if any(remote_repo(url) != repo for url in raw):
+        raise ValueError("Raw and effective origin URLs must target the same GitHub repository.")
+    return repo, tuple(dict.fromkeys(raw + effective))
 
 
 def expiry(value):
@@ -290,7 +310,7 @@ def discover_repositories(jwt, installations):
 def preferred_repo(cwd):
     """Optional Git origin hint, never an authentication prerequisite."""
     try:
-        result = subprocess.run(["git", "-C", str(cwd), "remote", "get-url", "origin"],
+        result = subprocess.run([original_binary("git"), "-C", str(cwd), "remote", "get-url", "origin"],
                                 capture_output=True, text=True, timeout=5)
         if result.returncode:
             return None
@@ -366,9 +386,9 @@ def setup(app_id, pem, *, cwd=None):
     source = key_path(source)
     if app_id <= 0:
         raise ValueError("App ID must be positive.")
-    gh = shutil.which("gh")
-    if not gh or os.environ.get("DEVBOX_IDENTITY_REPO"):
-        raise ValueError("Install gh and run setup outside an activated agent workspace.")
+    if agent_mode() or os.environ.get("DEVBOX_IDENTITY_REPO"):
+        raise ValueError("Run setup outside an activated agent workspace.")
+    binaries = integration_plan()
     with locked() as directory:
         config_path = directory / "config.json"
         previous = read_json(config_path)
@@ -392,11 +412,12 @@ def setup(app_id, pem, *, cwd=None):
                 raise ValueError("GitHub bot identity could not be verified.")
             cfg = {"app_id": app_id, "key_path": str(pem), "managed_key": True, "login": login,
                    "email": f"{int(bot['id'])}+{login}@users.noreply.github.com",
-                   "gh": str(Path(gh).absolute())}
+                   **binaries}
             bin_dir = private_dir(directory / "bin")
             private_dir(directory / "gh")
             command = " ".join(shlex.quote(str(v)) for v in (sys.executable, SCRIPT, "_gh"))
             atomic_write(bin_dir / "gh", "#!/bin/sh\nexec " + command + ' "$@"\n', 0o700)
+            install_wrappers(binaries)
             (directory / "tokens.json").unlink(missing_ok=True)
             atomic_write(config_path, json.dumps(cfg))
             committed = True
@@ -420,49 +441,292 @@ def status():
         if str(exc).startswith("Legacy external PEM"):
             return "Agent Identity: Import required\nRun Setup / Reconfigure to import the PEM."
         raise
-    if not (root() / "bin" / "gh").is_file() or not os.access(cfg["gh"], os.X_OK):
-        raise ValueError("Identity launcher or GitHub CLI missing. Run setup again.")
-    return ("Agent Identity: Configured\nProvider: GitHub App\nIdentity: " + cfg["login"] +
-            "\nApp ID: " + str(cfg["app_id"]) + "\nKey storage: Managed by Devbox")
+    return ("Agent Identity: Configured\nIdentity: " + cfg["login"] +
+            "\nKey storage: Managed by Devbox\n" + "\n".join(integration_status(cfg)) +
+            "\nCurrent mode: " + ("Agent" if agent_mode() else "Human"))
 
 
 def remove():
+    if agent_mode() or os.environ.get("DEVBOX_IDENTITY_REPO"):
+        raise ValueError("Remove Agent Identity from a normal human shell.")
     with locked() as directory:
-        # Retain the shim so already-active shells fail closed rather than finding personal gh.
+        # Retain the legacy private shim for previously activated shells.
         previous = read_json(directory / "config.json")
+        remove_wrappers()
         delete_managed_key(managed_key(previous, directory))
         (directory / "tokens.json").unlink(missing_ok=True)
         (directory / "config.json").unlink(missing_ok=True)
     return "Local identity and managed PEM removed. External source PEM and GitHub App installation preserved."
 
 
-def environment(cwd):
-    cfg = config()
-    repo = current_repo(cwd)
-    directory = root()
-    if not (directory / "bin" / "gh").is_file():
-        raise ValueError("Identity shim missing. Run setup again.")
-    helper = "!" + " ".join(shlex.quote(str(v)) for v in (sys.executable, SCRIPT, "_credential"))
-    count = int(os.environ.get("GIT_CONFIG_COUNT", "0"))
-    if not 0 <= count <= 1000:
-        raise ValueError("Invalid GIT_CONFIG_COUNT.")
-    values = {
-        "DEVBOX_IDENTITY_REPO": repo,
-        "PATH": str(directory / "bin") + os.pathsep + os.environ["PATH"],
-        "GH_HOST": "github.com", "GH_REPO": repo, "GH_CONFIG_DIR": str(directory / "gh"),
-        "GH_PROMPT_DISABLED": "1", "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "/bin/false",
-        "GIT_SSH_COMMAND": "/bin/false", "GIT_AUTHOR_NAME": cfg["login"],
-        "GIT_AUTHOR_EMAIL": cfg["email"], "GIT_COMMITTER_NAME": cfg["login"],
-        "GIT_COMMITTER_EMAIL": cfg["email"],
-    }
-    for key, value in (("credential.helper", ""), ("credential.https://github.com.helper", helper),
-                       ("credential.https://github.com.useHttpPath", "true")):
-        values[f"GIT_CONFIG_KEY_{count}"] = key
-        values[f"GIT_CONFIG_VALUE_{count}"] = value
+WRAPPER_MARKER = "# devbox: agent identity dispatcher v1"
+TOKEN_ENV = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_DEBUG")
+
+
+def agent_mode():
+    return os.environ.get("DEVBOX_AGENT") == "1"
+
+
+def wrapper_dir():
+    return Path.home() / ".local" / "bin"
+
+
+def owned_wrapper(path):
+    if path.is_symlink() or not path.is_file():
+        return False
+    info = path.stat()
+    if info.st_uid != os.getuid() or info.st_mode & 0o022 or info.st_size > 8192:
+        return False
+    with path.open("rb") as stream:
+        return stream.readline() == b"#!/bin/sh\n" and stream.readline().rstrip() == WRAPPER_MARKER.encode()
+
+
+def original_binary(name):
+    # Ignore only our own dispatchers, not unrelated binaries elsewhere in PATH.
+    candidates = []
+    for entry in os.get_exec_path():
+        directory = Path(entry or ".").absolute()
+        path = directory / name
+        if directory == wrapper_dir() or directory == root() / "bin" or owned_wrapper(path):
+            continue
+        candidates.append(str(directory))
+    binary = shutil.which(name, path=os.pathsep.join(candidates)) if candidates else None
+    if not binary or owned_wrapper(Path(binary)):
+        raise ValueError("Install the original " + name + " executable outside the Devbox wrapper directory.")
+    return str(Path(binary).absolute())
+
+
+def integration_plan():
+    binaries = {}
+    for name in ("git", "gh"):
+        path = wrapper_dir() / name
+        if (path.exists() or path.is_symlink()) and not owned_wrapper(path):
+            raise ValueError("Refusing to overwrite an existing executable: " + str(path))
+        binaries[name] = original_binary(name)
+    return binaries
+
+
+def wrapper_text(name, binary):
+    command = " ".join(shlex.quote(str(v)) for v in (sys.executable, SCRIPT, "_dispatch", name, binary))
+    return ("#!/bin/sh\n" + WRAPPER_MARKER + "\n"
+            'if [ "\${DEVBOX_AGENT:-0}" != 1 ]; then\n'
+            "  exec " + shlex.quote(binary) + ' "$@"\nfi\n'
+            "exec " + command + ' "$@"\n').replace("\\\${", "\${")
+
+
+def install_wrappers(binaries):
+    directory = wrapper_dir()
+    directory.mkdir(parents=True, exist_ok=True)
+    for name in ("git", "gh"):
+        path = directory / name
+        if (path.exists() or path.is_symlink()) and not owned_wrapper(path):
+            raise ValueError("Refusing to overwrite an existing executable: " + str(path))
+    for name in ("git", "gh"):
+        atomic_write(directory / name, wrapper_text(name, binaries[name]), 0o700)
+
+
+def remove_wrappers():
+    for name in ("git", "gh"):
+        path = wrapper_dir() / name
+        if owned_wrapper(path):
+            path.unlink()
+
+
+def integration_status(cfg):
+    rows = []
+    valid = True
+    for name in ("git", "gh"):
+        path = wrapper_dir() / name
+        if not owned_wrapper(path):
+            state = "Conflict" if path.exists() or path.is_symlink() else "Missing"
+        elif not cfg.get(name) or not os.access(cfg[name], os.X_OK) or not os.access(path, os.X_OK) or path.read_text() != wrapper_text(name, cfg[name]):
+            state = "Repair required"
+        else:
+            state = "Installed"
+        rows.append(name.upper() + " wrapper: " + state)
+        valid = valid and state == "Installed" and shutil.which(name) == str(path)
+    rows.append("PATH precedence: " + ("Valid" if valid else "Invalid — repair or put ~/.local/bin first"))
+    return rows
+
+
+def repair():
+    if agent_mode() or os.environ.get("DEVBOX_IDENTITY_REPO"):
+        raise ValueError("Run repair from a normal human shell.")
+    with locked() as directory:
+        cfg = config()
+        binaries = integration_plan()
+        install_wrappers(binaries)
+        cfg.update(binaries)
+        atomic_write(directory / "config.json", json.dumps(cfg))
+    return "\n".join(integration_status(cfg))
+
+
+def append_config(env, entries):
+    count = int(env.get("GIT_CONFIG_COUNT", "0"))
+    if not 0 <= count <= 1000 or count + len(entries) > 1000:
+        raise ValueError("Invalid or excessive GIT_CONFIG_COUNT.")
+    for key, value in entries:
+        env[f"GIT_CONFIG_KEY_{count}"] = key
+        env[f"GIT_CONFIG_VALUE_{count}"] = value
         count += 1
-    values["GIT_CONFIG_COUNT"] = str(count)
-    return ("unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN GH_DEBUG\n" +
-            "\n".join("export " + key + "=" + shlex.quote(value) for key, value in values.items()))
+    env["GIT_CONFIG_COUNT"] = str(count)
+
+
+def base_environment(cfg):
+    env = dict(os.environ)
+    for key in (*TOKEN_ENV, "GIT_CONFIG_PARAMETERS", "GIT_TRACE", "GIT_TRACE_CURL", "GIT_CURL_VERBOSE", "GIT_TRACE_PACKET", "GIT_TRACE2", "GIT_TRACE2_EVENT", "GIT_TRACE2_PERF"):
+        env.pop(key, None)
+    env.update(DEVBOX_AGENT="1", GH_HOST="github.com", GH_CONFIG_DIR=str(root() / "gh"),
+               GH_PROMPT_DISABLED="1", GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="/bin/false",
+               SSH_ASKPASS="/bin/false", GIT_SSH_COMMAND="/bin/false", GIT_ALLOW_PROTOCOL="https",
+               GIT_AUTHOR_NAME=cfg["login"], GIT_AUTHOR_EMAIL=cfg["email"],
+               GIT_COMMITTER_NAME=cfg["login"], GIT_COMMITTER_EMAIL=cfg["email"])
+    return env
+
+
+def git_prefix(args):
+    """Preserve Git's leading options, including chained -C, for repository discovery."""
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg in ("-C", "-c", "--git-dir", "--work-tree", "--namespace"):
+            if index + 1 >= len(args):
+                raise ValueError("Missing Git global option argument.")
+            if arg == "-c":
+                key = args[index + 1].partition("=")[0].lower()
+                if key.startswith(("credential.", "url.", "http.", "remote.", "protocol.", "include.", "includeif.")) or key == "core.sshcommand":
+                    raise ValueError("Authentication-related Git -c overrides are unsupported in agent mode.")
+            index += 2
+        elif arg.startswith(("--git-dir=", "--work-tree=", "--namespace=")) or arg in (
+                "--no-pager", "--paginate", "-p", "-P", "--bare", "--no-optional-locks",
+                "--literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs"):
+            index += 1
+        elif arg.startswith("-") and arg not in ("--version", "--help", "-v", "-h"):
+            raise ValueError("Unsupported Git global option in agent mode.")
+        else:
+            break
+    return args[:index], args[index:]
+
+
+def git_environment(cfg, binary, args, cwd):
+    prefix, rest = git_prefix(args)
+    env = base_environment(cfg)
+    if not rest or rest[0] in ("--version", "--help", "-v", "-h", "version", "help", "init"):
+        return env
+    clone = rest[0] == "clone"
+    if clone:
+        candidates = [value for value in rest[1:] if REMOTE_RE.fullmatch(value)]
+        if len(candidates) != 1:
+            raise ValueError("Agent clone requires one explicit github.com SSH or HTTPS URL.")
+        repo, urls = remote_repo(candidates[0]), tuple(candidates)
+    else:
+        repo, urls = origin_details(cwd, git=binary, prefix=prefix, env=env)
+    env["DEVBOX_IDENTITY_REPO"] = repo
+    env["GH_REPO"] = repo
+    helper = "!" + " ".join(shlex.quote(str(v)) for v in (sys.executable, SCRIPT, "_credential"))
+    # Reset configured helpers and HTTP authorization headers before installing our helper.
+    keys = git_output(binary, [*prefix, "config", "--name-only", "--get-regexp",
+                               r"^(credential(\..+)?\.helper|http(\..+)?\.extraheader)$"], cwd, env, optional=True)
+    entries = [(key, "") for key in dict.fromkeys(keys)]
+    entries += [("credential.helper", ""), ("credential.https://github.com.helper", ""),
+                ("credential.https://github.com.helper", helper),
+                ("credential.https://github.com.useHttpPath", "true"),
+                ("http.extraHeader", ""), ("http.followRedirects", "false")]
+    for url in urls:
+        if not url.startswith("https://"):
+            # Keep owner/repo case and optional .git from the actual remote.
+            canonical = re.sub(r"^(git@github\.com:|ssh://git@github\.com/)", "https://github.com/", url)
+            entries += [("url." + canonical + ".insteadOf", url),
+                        ("url." + canonical + ".pushInsteadOf", url)]
+    append_config(env, entries)
+    if clone:
+        effective = git_output(binary, [*prefix, "ls-remote", "--get-url", urls[0]], cwd, env)
+    else:
+        effective = git_output(binary, [*prefix, "remote", "get-url", "--all", "origin"], cwd, env)
+        effective += git_output(binary, [*prefix, "remote", "get-url", "--push", "--all", "origin"], cwd, env)
+    if not effective or any(not url.startswith("https://github.com/") or remote_repo(url) != repo for url in effective):
+        raise ValueError("Conflicting Git URL rewrite: cannot safely route origin through HTTPS.")
+    return env
+
+
+def gh_repo(args, cwd, cfg):
+    targets = []
+    for index, arg in enumerate(args):
+        if arg in ("--hostname", "--host") or arg.startswith(("--hostname=", "--host=")):
+            raise ValueError("Agent Identity is restricted to github.com; omit host overrides.")
+        if arg in ("-R", "--repo"):
+            if index + 1 >= len(args):
+                raise ValueError("Missing GitHub repository argument.")
+            targets.append(args[index + 1])
+        elif arg.startswith("--repo="):
+            targets.append(arg.split("=", 1)[1])
+        elif arg.startswith("-R") and len(arg) > 2:
+            targets.append(arg[2:])
+    if args and args[0] == "api":
+        for arg in args[1:]:
+            match = re.fullmatch(r"/?repos/([\w.-]+/[\w.-]+)(?:[/?].*)?", arg, re.ASCII)
+            if match:
+                targets.append(match.group(1))
+                break
+    targets = [validate_repo(value.removeprefix("github.com/")) for value in targets]
+    if len(set(targets)) > 1:
+        raise ValueError("Conflicting GitHub repository arguments.")
+    return targets[0] if targets else current_repo(cwd, git=cfg.get("git"))
+
+
+def dispatch(name, binary, args, cwd):
+    cfg = config()
+    if name not in ("git", "gh") or cfg.get(name) != binary or not os.access(binary, os.X_OK):
+        raise ValueError("Agent wrapper is outdated. Run devbox agent identity repair --yes.")
+    if name == "git":
+        env = git_environment(cfg, binary, args, cwd)
+    else:
+        env = base_environment(cfg)
+        if args and args[0] == "auth":
+            raise ValueError("gh auth is disabled in agent mode.")
+        if args not in (["--version"], ["version"], ["--help"], ["help"]):
+            repo = gh_repo(args, cwd, cfg)
+            env.update(GH_TOKEN=token_for(repo), GH_REPO=repo, DEVBOX_IDENTITY_REPO=repo)
+    os.execve(binary, [binary, *args], env)
+
+
+def environment(cwd):
+    """Deprecated compatibility for existing .envrc files; no static credentials."""
+    cfg = config()
+    if not all(row.endswith("Installed") for row in integration_status(cfg)[:2]):
+        raise ValueError("Run devbox agent identity repair --yes before activation.")
+    return "export DEVBOX_AGENT=1\nexport PATH=" + shlex.quote(str(wrapper_dir()) + os.pathsep + os.environ["PATH"])
+
+
+def integration_test(repo=None, *, cwd=None):
+    cfg = config()
+    rows = integration_status(cfg)
+    if not rows[-1].endswith("Valid"):
+        return Diagnostic(False, "\n".join(rows) + "\nFAIL  Wrapper integration — run repair and verify PATH.")
+    result = diagnose(repo, cwd=cwd)
+    if not result.ok:
+        return result
+    # Test real dispatch through PATH using a temporary repo with an SSH origin.
+    target = repo and validate_repo(repo)
+    if not target:
+        hint = preferred_repo(cwd) if cwd else None
+        target = hint if hint in result.repositories else result.repositories[0]
+    env = dict(os.environ, DEVBOX_AGENT="1")
+    try:
+        with tempfile.TemporaryDirectory(prefix="devbox-identity-test-") as directory:
+            subprocess.run([cfg["git"], "init", "-q", directory], check=True, capture_output=True, timeout=10)
+            subprocess.run([cfg["git"], "-C", directory, "remote", "add", "origin", "git@github.com:" + target + ".git"], check=True, capture_output=True, timeout=10)
+            actual = git_output("git", ["-C", directory, "remote", "get-url", "origin"], directory, env)
+            ident = git_output("git", ["-C", directory, "var", "GIT_AUTHOR_IDENT"], directory, env)
+            if not actual or not actual[0].startswith("https://github.com/") or not ident or not ident[0].startswith(cfg["login"] + " <"):
+                raise ValueError("Git wrapper did not apply HTTPS transport and bot author.")
+            response = subprocess.run(["gh", "api", "repos/" + target, "--jq", ".full_name"], cwd=directory,
+                                      env=env, capture_output=True, text=True, timeout=45)
+            if response.returncode or response.stdout.strip().lower() != target:
+                raise ValueError("GH wrapper repository API check failed.")
+        return Diagnostic(True, result.report + "\nPASS  Git wrapper — SSH rewrite and author\nPASS  GH wrapper — repository API", result.repositories)
+    except (ValueError, OSError, subprocess.SubprocessError):
+        return Diagnostic(False, result.report + "\nFAIL  Wrapper runtime — check Git URL conflicts, PATH and permissions.", result.repositories)
 
 
 def gh_exec(args):
@@ -505,20 +769,23 @@ def credential(action):
 def main(argv=None, cwd=None):
     args = list(sys.argv[1:] if argv is None else argv)
     cwd = cwd or os.getcwd()
-    if args and args[0] in ("_gh", "_credential"):
+    if args and args[0] in ("_gh", "_credential", "_dispatch"):
         try:
-            if args[0] == "_gh":
+            if args[0] == "_dispatch" and len(args) >= 3:
+                dispatch(args[1], args[2], args[3:], cwd)
+            elif args[0] == "_gh":
                 gh_exec(args[1:])
             elif len(args) == 2:
                 credential(args[1])
             else:
                 raise ValueError("Invalid credential operation.")
             return 0
-        except (ValueError, RuntimeError, OSError, KeyError, TypeError, subprocess.SubprocessError):
+        except (ValueError, RuntimeError, OSError, KeyError, TypeError, subprocess.SubprocessError) as exc:
             # Never reveal tokens, API response bodies or credential protocol fields.
             if args[0] == "_credential":
                 print("quit=1")
-            print("Agent Identity authentication failed. Run devbox agent identity test.", file=sys.stderr)
+            reason = str(exc) if isinstance(exc, ValueError) and not isinstance(exc, json.JSONDecodeError) else "Authentication or execution failed."
+            print("Agent Identity: " + reason + " Run devbox agent identity test.", file=sys.stderr)
             return 1
     parser = argparse.ArgumentParser(prog="devbox agent identity")
     sub = parser.add_subparsers(dest="action", required=True)
@@ -529,7 +796,9 @@ def main(argv=None, cwd=None):
     sub.add_parser("status")
     p = sub.add_parser("test")
     p.add_argument("repo", nargs="?")
-    sub.add_parser("env")
+    sub.add_parser("env", help="Deprecated compatibility; use DEVBOX_AGENT=1")
+    p = sub.add_parser("repair")
+    p.add_argument("--yes", action="store_true")
     p = sub.add_parser("remove")
     p.add_argument("--yes", action="store_true")
     opt = parser.parse_args(args)
@@ -546,11 +815,16 @@ def main(argv=None, cwd=None):
         elif opt.action == "status":
             print(status())
         elif opt.action == "test":
-            result = diagnose(opt.repo, cwd=cwd)
+            result = integration_test(opt.repo, cwd=cwd)
             print(result.report)
             return 0 if result.ok else 1
         elif opt.action == "env":
             print(environment(cwd))
+        elif opt.action == "repair":
+            if not opt.yes:
+                print("Preview: reinstall Devbox-owned Git/GH wrappers. Add --yes to apply.")
+                return 0
+            print(repair())
         elif opt.action == "remove":
             if not opt.yes:
                 print("Preview: remove local identity, managed PEM and cached tokens; preserve external source PEM and App. Add --yes to apply.")
