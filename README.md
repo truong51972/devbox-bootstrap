@@ -420,12 +420,13 @@ Use `D` or Delete on a verified agent installation to review uninstall. Credenti
 
 ## Agent Identity (GitHub App)
 
-Optional local GitHub App authentication for agent worktrees. Open **AI Agents → Advanced (E)** for setup, status, test and remove, or use the CLI. Requires Git, GitHub CLI, OpenSSL and a user-owned PEM with mode `0600`. Install the App on the intended repositories and grant only necessary permissions.
+Optional local GitHub App authentication for agent worktrees. Open **Agent Identity** directly from the main menu for setup, status, repository discovery, test and remove, or use the CLI. Requires Git, GitHub CLI, OpenSSL and a user-owned PEM with mode `0600`. Install the App on the intended repositories and grant only necessary permissions.
 
 ```bash
 devbox agent identity setup --app-id 123456 --key ~/.config/agent-identity/soren/private-key.pem --yes
 devbox agent identity status
-devbox agent identity test owner/repo
+devbox agent identity test # discover installed repositories; auto-test if only one
+devbox agent identity test owner/repo # test an explicit repository
 ```
 
 For an explicitly trusted worktree with an HTTPS `github.com` origin, append to its existing `.envrc` (do not commit local activation files):
@@ -438,4 +439,4 @@ unset identity_env
 
 Review and run `direnv allow .`. Launch non-interactive agents via `direnv exec . COMMAND` and verify the environment loaded before running GitHub operations. Ordinary `git` and `gh` use the App in this environment; the `gh` shim and Git credential helper mint repository-scoped installation tokens on demand, reuse valid tokens, and renew near expiry. Commit author and committer use the verified bot identity. HTTPS origin fetch/push must match; SSH and interactive credential fallback are disabled in the activated environment. GitHub CLI commands requiring a user account or unsupported App permissions can still fail. No global Git or GH configuration is changed. An App token is scoped to one repository; cross-repository operations are not supported by this activation. This is identity selection, not a sandbox: agents running as your user may access local credentials, override environment variables or bypass shims.
 
-The config and token cache are private files under `$XDG_CONFIG_HOME/devbox-bootstrap/agent-identity` (default `~/.config/devbox-bootstrap/agent-identity`); the original PEM stays at its specified path. Tokens are not printed by setup/status/test/env. `test` is a read-only API check, not a push or PR test. `devbox agent identity remove --yes` clears local config/cache, preserves the original PEM and GitHub App installation, and leaves a fail-closed shim for already-activated shells. Exit/reload those shells afterward. Revoke the App's key or installation in GitHub if credentials are compromised. ChatGPT cloud and Orca activation are separate integrations.
+The config and token cache are private files under `$XDG_CONFIG_HOME/devbox-bootstrap/agent-identity` (default `~/.config/devbox-bootstrap/agent-identity`); the original PEM stays at its specified path. Tokens are not printed by setup/status/test/env. `test` is independent of the working directory and Git transport. It reports local configuration, App authentication, installation discovery, token issuance and repository access separately. Without a repository it discovers installed repositories (using transient metadata-only tokens); if multiple are available, select one in the TUI or pass OWNER/REPO to the CLI (exit code 2 means selection required). The test is a read-only API check, not a push or PR test. HTTPS is still required to activate the Git credential helper. `devbox agent identity remove --yes` clears local config/cache, preserves the original PEM and GitHub App installation, and leaves a fail-closed shim for already-activated shells. Exit/reload those shells afterward. Revoke the App's key or installation in GitHub if credentials are compromised. ChatGPT cloud and Orca activation are separate integrations.
