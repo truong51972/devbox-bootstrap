@@ -51,7 +51,6 @@ MENU = (
     ("devbox_info", "Info"),
     ("environment", "Development Tools"),
     ("agents", "AI Agents"),
-    ("agent_identity", "Agent Identity"),
     ("network", "Networking"),
     ("system", "System Utilities"),
     ("containers", "Containers"),
@@ -65,7 +64,7 @@ MENU = (
 MENU_GROUPS = {
     "devbox_info": "OVERVIEW",
     "quick": "QUICK ACCESS", "favorites": "QUICK ACCESS",
-    "environment": "MANAGE", "agents": "MANAGE", "agent_identity": "MANAGE",
+    "environment": "MANAGE", "agents": "MANAGE",
     "network": "INSPECT & OPERATE", "system": "INSPECT & OPERATE",
     "containers": "INSPECT & OPERATE", "storage": "INSPECT & OPERATE",
     "project": "INSPECT & OPERATE", "utilities": "INSPECT & OPERATE",
@@ -84,7 +83,6 @@ MENU_DETAILS = {
     "favorites": "Open your saved read-only actions.",
     "environment": "Inspect tools, ownership and desired-state profiles.",
     "agents": "Install agent CLIs, configure integrations and manage reusable skills.",
-    "agent_identity": "Configure and test a GitHub App identity for agent workspaces.",
     "network": "Ports, IP, DNS, connectivity and TLS.",
     "system": "Processes, GPU, services, PATH and SSH.",
     "containers": "Inspect and operate local Docker containers.",
@@ -1241,22 +1239,6 @@ class DevboxTUI(ToolkitScreens, DevboxViews):
             else:
                 self.app.layout.focus(self.options.window)
 
-        @kb.add("tab", filter=Condition(lambda: self.screen in ("identity", "identity_setup")), eager=True)
-        def _switch_identity_focus(_event):
-            self.identity_focus(1)
-
-        @kb.add("s-tab", filter=Condition(lambda: self.screen in ("identity", "identity_setup")), eager=True)
-        def _reverse_identity_focus(_event):
-            self.identity_focus(-1)
-
-        @kb.add("c-s", filter=Condition(lambda: self.screen == "identity_setup" and not self.busy), eager=True)
-        def _save_identity(_event):
-            self.identity_setup_submit(force=True)
-
-        @kb.add("c-space", filter=Condition(lambda: self.screen == "identity_setup" and self.app.layout.has_focus(self.identity_key)), eager=True)
-        def _complete_identity_path(_event):
-            self.identity_key.buffer.start_completion(select_first=False)
-
         @kb.add("tab", filter=Condition(lambda: self.screen == "devbox_info"), eager=True)
         def _switch_devbox_info_focus(_event):
             target = self.devbox_info_view if self.app.layout.has_focus(self.devbox_info_actions.window) else self.devbox_info_actions.window
@@ -1334,8 +1316,6 @@ class DevboxTUI(ToolkitScreens, DevboxViews):
             self.quit()
         elif action == "devbox_info":
             self._open_devbox_info()
-        elif action == "agent_identity":
-            self.identity_open()
         elif action in ("environment", "agents"):
             self.resource_open("ai" if action == "agents" else "development")
         elif action in ("quick", "favorites", "network", "system", "containers", "storage", "project", "utilities", "workflows", "health", "settings"):
@@ -1749,9 +1729,6 @@ class DevboxTUI(ToolkitScreens, DevboxViews):
         if self.busy:
             self._notice("A task is running; leaving would orphan the installer.")
             return
-        if self.screen.startswith("identity"):
-            self.identity_back()
-            return
         if self.screen.startswith("resource"):
             self.resource_back()
             return
@@ -1801,8 +1778,6 @@ class DevboxTUI(ToolkitScreens, DevboxViews):
         return {
             "home": self.menu.window, "select": self.selector.window,
             "devbox_info": self.devbox_info_actions.window,
-            "identity": self.identity_actions.window, "identity_setup": self.identity_app_id,
-            "identity_remove": self.identity_remove_choices.window,
             "resources": self.resource_list.window, "resource_detail": self.resource_detail,
             "resource_confirm": self.resource_confirm.window, "resource_result": self.resource_result,
             "toolkit_ai_setup": self.ai_setup_list.window,
