@@ -21,7 +21,8 @@ from tui.views import WIDE_LAYOUT_MIN
 from .registry import ACTIONS, BY_ID, execute
 from .operations import prepare, apply
 from .settings import favorites, toggle_favorite, set_preference, startup_updates, inventory_ttl, settings_path
-from .workflows import list_workflows
+from .workflows import Workflow, list_workflows
+from tui.backend import ROOT
 from .native import safe_text, NativeError
 from .ux import ToolkitUX, action_help, validate_form
 from .guidance import guide_for
@@ -40,6 +41,10 @@ MANAGED = {
 LEGACY_ENTRIES = (
     ("install", "Install tools", "Environment", "Select components and review the install plan."),
     ("upgrade", "Upgrade tools", "Environment", "Upgrade installed components through their managers."),
+    ("identity-status", "Agent Identity — status", "Coding Agents", "Inspect local GitHub App configuration."),
+    ("identity-setup", "Agent Identity — setup", "Coding Agents", "Configure App ID and private key interactively."),
+    ("identity-test", "Agent Identity — test", "Coding Agents", "Read-only authentication check for the current repository."),
+    ("identity-remove", "Agent Identity — remove", "Coding Agents", "Remove local configuration and cache; preserve original PEM."),
     ("ai-setup", "Setup AI agents", "Coding Agents", "Select agent CLIs and tools. A selects the Codex preset."),
     ("agent-install", "Install agent extensions", "Coding Agents", "Select RTK, Skills CLI or Ponytail."),
     ("rtk-install", "Configure RTK targets", "Coding Agents", "Choose RTK agent targets independently."),
@@ -465,7 +470,16 @@ class ToolkitScreens(ToolkitUX, ResourceScreens):
             action = key[7:]
             if action not in ("theme", "ai-setup"):
                 self.ux_legacy_parent = "toolkit"
-            if action == "ai-setup":
+            if action.startswith("identity-"):
+                verb = action.split("-", 1)[1]
+                command = (str(ROOT / "bin/devbox"), "agent", "identity", verb)
+                if verb in ("setup", "remove"):
+                    command += ("--yes",)
+                self.toolkit_workflow = Workflow(action, command, "GitHub App identity: " + verb)
+                self.ux_legacy_parent = None
+                self.toolkit_confirm.index = 0
+                self.navigate("toolkit_confirm", self.toolkit_confirm.window)
+            elif action == "ai-setup":
                 self.ai_setup_open()
             elif action == "theme":
                 self.toggle_theme()
