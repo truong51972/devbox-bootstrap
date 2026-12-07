@@ -8,7 +8,8 @@ from __future__ import annotations
 import argparse
 import base64
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from dataclasses import dataclass
+from datetime import datetime
 import fcntl
 import json
 import os
@@ -173,7 +174,7 @@ def expiry(value):
     return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
 
 
-def token_for(repo, fresh=False):
+def token_for(repo, fresh=False, *, jwt=None, installation=None):
     repo = validate_repo(repo)
     with locked() as directory:
         cfg = config()
@@ -183,8 +184,8 @@ def token_for(repo, fresh=False):
         if not fresh and entry.get("app_id") == cfg["app_id"] and entry.get("token"):
             if expiry(entry["expires_at"]) > time.time() + REFRESH_MARGIN:
                 return entry["token"]
-        jwt = app_jwt(cfg["app_id"], cfg["key_path"])
-        installation = api("/repos/" + repo + "/installation", jwt)
+        jwt = jwt or app_jwt(cfg["app_id"], cfg["key_path"])
+        installation = installation or api("/repos/" + repo + "/installation", jwt)
         # Limit each token to the exact repository, not all repositories in an installation.
         result = api(f"/app/installations/{int(installation['id'])}/access_tokens", jwt,
                      {"repositories": [repo.split("/")[1]]})
@@ -194,6 +195,114 @@ def token_for(repo, fresh=False):
         cache[repo] = {"app_id": cfg["app_id"], "token": result["token"], "expires_at": result["expires_at"]}
         atomic_write(cache_path, json.dumps(cache))
         return result["token"]
+
+
+@dataclass(frozen=True)
+class Diagnostic:
+    ok: bool
+    report: str
+    repositories: tuple[str, ...] = ()
+
+
+def pages(path, token, field=None):
+    """Bounded, explicit pagination on GitHub's fixed API host."""
+    for page in range(1, 51):
+        data = api(f"{path}?per_page=100&page={page}", token)
+        items = data[field] if field else data
+        if not isinstance(items, list):
+            raise ValueError("Unexpected GitHub pagination response.")
+        yield from items
+        if len(items) < 100:
+            return
+    raise ValueError("Too many results; use an explicit OWNER/REPO to test.")
+
+
+def discover_repositories(jwt, installations):
+    repos = set()
+    for installation in installations:
+        if installation.get("suspended_at"):
+            continue
+        # The discovery token never enters the cache and has metadata-only permissions.
+        result = api(f"/app/installations/{int(installation['id'])}/access_tokens", jwt,
+                     {"permissions": {"metadata": "read"}})
+        token = result["token"]
+        if not token or expiry(result["expires_at"]) <= time.time():
+            raise ValueError("GitHub returned an unusable discovery token.")
+        for repo in pages("/installation/repositories", token, "repositories"):
+            repos.add(validate_repo(repo["full_name"]))
+    return tuple(sorted(repos))
+
+
+def preferred_repo(cwd):
+    """Optional Git origin hint, never an authentication prerequisite."""
+    try:
+        result = subprocess.run(["git", "-C", str(cwd), "remote", "get-url", "origin"],
+                                capture_output=True, text=True, timeout=5)
+        if result.returncode:
+            return None
+        url = result.stdout.strip()
+        match = re.fullmatch(r"(?:git@github\.com:|ssh://git@github\.com/)([\w.-]+/[\w.-]+?)(?:\.git)?/?", url, re.ASCII)
+        return validate_repo(match.group(1)) if match else remote_repo(url)
+    except (ValueError, OSError, subprocess.SubprocessError):
+        return None
+
+
+def diagnose(repo=None, *, cwd=None):
+    """Read-only App checks; current repository is an optional selection hint only."""
+    lines = []
+    repositories = ()
+    stage = "Local configuration"
+    try:
+        cfg = config()
+        key_path(cfg["key_path"])
+        lines.append("PASS  Local configuration")
+        stage = "App authentication"
+        jwt = app_jwt(cfg["app_id"], cfg["key_path"])
+        app = api("/app", jwt)
+        if int(app["id"]) != cfg["app_id"] or app["slug"] + "[bot]" != cfg["login"]:
+            raise ValueError("Configured GitHub App identity does not match. Run setup again.")
+        lines.append("PASS  App authentication — " + cfg["login"])
+        stage = "Installation discovery"
+        if repo:
+            repo = validate_repo(repo)
+            installation = api("/repos/" + repo + "/installation", jwt)
+            if installation.get("suspended_at"):
+                raise ValueError("GitHub App installation is suspended.")
+            repositories = (repo,)
+        else:
+            installations = list(pages("/app/installations", jwt))
+            if not installations:
+                raise ValueError("GitHub App is not installed. Install it on a repository first.")
+            stage = "Repository discovery"
+            repositories = discover_repositories(jwt, installations)
+            if not repositories:
+                raise ValueError("No accessible repository found. Check installation and repository access.")
+            lines.append(f"PASS  Installation discovery — {len(installations)} installation(s)")
+            lines.append(f"PASS  Repository discovery — {len(repositories)} repository(s)")
+            hint = preferred_repo(cwd) if cwd else None
+            repo = hint if hint in repositories else repositories[0]
+            lines.append("INFO  Test target — " + repo + " (current repository)" if repo == hint else
+                         "INFO  Test target — " + repo + " (representative accessible repository)")
+            stage = "Installation discovery"
+            installation = api("/repos/" + repo + "/installation", jwt)
+            if installation.get("suspended_at"):
+                raise ValueError("GitHub App installation is suspended.")
+        lines.append("PASS  Installation access — " + repo)
+        stage = "Installation token"
+        token = token_for(repo, fresh=True, jwt=jwt, installation=installation)
+        lines.append("PASS  Installation token — fresh repository-scoped token")
+        stage = "Repository access"
+        response = api("/repos/" + repo, token)
+        if validate_repo(response["full_name"]) != repo:
+            raise ValueError("GitHub returned a different repository.")
+        lines.append("PASS  Repository access — " + repo)
+        lines.append("Authenticated as " + cfg["login"] + " for " + repo + " (read-only check).")
+        return Diagnostic(True, "\n".join(lines), repositories)
+    except (ValueError, RuntimeError, OSError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+        # API errors are already sanitized; don't print exception payloads from malformed responses.
+        reason = str(exc) if isinstance(exc, (ValueError, RuntimeError, OSError)) and not isinstance(exc, json.JSONDecodeError) else "Unexpected local or GitHub response."
+        lines.append("FAIL  " + stage + " — " + reason)
+        return Diagnostic(False, "\n".join(lines), repositories)
 
 
 def setup(app_id, pem):
@@ -354,10 +463,9 @@ def main(argv=None, cwd=None):
         elif opt.action == "status":
             print(status())
         elif opt.action == "test":
-            repo = validate_repo(opt.repo) if opt.repo else current_repo(cwd)
-            cfg = config()
-            api("/repos/" + repo, token_for(repo, fresh=True))
-            print("Authenticated as " + cfg["login"] + " for " + repo + " (read-only check).")
+            result = diagnose(opt.repo, cwd=cwd)
+            print(result.report)
+            return 0 if result.ok else 1
         elif opt.action == "env":
             print(environment(cwd))
         elif opt.action == "remove":
