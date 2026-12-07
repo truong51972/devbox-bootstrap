@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 import tempfile
 import unittest
@@ -154,7 +155,7 @@ class IdentityTests(unittest.TestCase):
         return path
 
     def setup_mocked(self, source, app_id=123, cwd=None):
-        with patch.dict(os.environ, {"DEVBOX_IDENTITY_REPO": ""}), \
+        with patch.dict(os.environ, {"DEVBOX_IDENTITY_REPO": "", "DEVBOX_AGENT": "0"}), \
                 patch.object(ai.shutil, "which", return_value="/bin/true"), \
                 patch.object(ai, "app_jwt", return_value="jwt") as signing, \
                 patch.object(ai, "api", side_effect=[{"id": app_id, "slug": "soren"},
@@ -309,6 +310,49 @@ class IdentityTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 ai.dispatch("gh", "/bin/true", ["api", "repos/owner/repo"], ".")
             execute.assert_not_called()
+
+    def test_real_wrapper_dispatch_from_noninteractive_child(self):
+        home = Path(self.tmp.name) / "home"
+        xdg = home / ".config"
+        directory = xdg / "devbox-bootstrap" / "agent-identity"
+        wrappers = home / ".local" / "bin"
+        ai.private_dir(directory)
+        source = self.source_pem("dispatch-fixture.pem")
+        managed = ai.copy_private_key(source, directory)
+        real = shutil.which("git")
+        # GH fixture deliberately never contacts GitHub; cached installation token tests dispatch.
+        fake_gh = home / "original-gh"
+        fake_gh.write_text('#!/bin/sh\nprintf "%s|%s|%s" "$GH_TOKEN" "$GH_REPO" "$1"\n')
+        fake_gh.chmod(0o700)
+        cfg = dict(self.cfg, git=real, gh=str(fake_gh), key_path=str(managed))
+        ai.atomic_write(directory / "config.json", json.dumps(cfg))
+        ai.atomic_write(directory / "tokens.json", json.dumps({"owner/repo": {
+            "app_id": 123, "token": "fixture-app-token", "expires_at": "2099-01-01T00:00:00Z"}}))
+        with patch.object(ai, "wrapper_dir", return_value=wrappers):
+            ai.install_wrappers({"git": real, "gh": str(fake_gh)})
+        work = home / "work"
+        subprocess.run([real, "init", "-q", str(work)], check=True)
+        subprocess.run([real, "-C", str(work), "remote", "add", "origin", "git@github.com:owner/repo.git"], check=True)
+        env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(xdg),
+                   PATH=str(wrappers) + os.pathsep + os.environ["PATH"], DEVBOX_AGENT="1",
+                   GH_TOKEN="fixture-human-token")
+        result = subprocess.check_output(["bash", "-c", "git remote get-url origin; gh api repos/owner/repo"],
+                                         cwd=work, env=env, text=True)
+        self.assertEqual(result, "https://github.com/owner/repo.git\nfixture-app-token|owner/repo|api")
+        result = subprocess.check_output([sys.executable, "-c",
+            "import subprocess; subprocess.run(['git','var','GIT_AUTHOR_IDENT'],check=True)"],
+            cwd=work, env=env, text=True)
+        self.assertTrue(result.startswith("soren[bot] <"))
+        env["DEVBOX_AGENT"] = "0"
+        result = subprocess.check_output(["bash", "-c", "git remote get-url origin; gh api repos/owner/repo"],
+                                         cwd=work, env=env, text=True)
+        self.assertTrue(result.startswith("git@github.com:owner/repo.git\nfixture-human-token|"))
+        env["DEVBOX_AGENT"] = "1"
+        (directory / "config.json").unlink()
+        failed = subprocess.run(["gh", "api", "repos/owner/repo"], cwd=work, env=env,
+                                capture_output=True, text=True)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertNotIn("fixture-human-token", failed.stdout)
 
     def test_remove_preserves_shim(self):
         (self.directory / "bin").mkdir()

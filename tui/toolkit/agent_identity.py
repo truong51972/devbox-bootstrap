@@ -509,9 +509,9 @@ def integration_plan():
 def wrapper_text(name, binary):
     command = " ".join(shlex.quote(str(v)) for v in (sys.executable, SCRIPT, "_dispatch", name, binary))
     return ("#!/bin/sh\n" + WRAPPER_MARKER + "\n"
-            'if [ "\${DEVBOX_AGENT:-0}" != 1 ]; then\n'
+            'if [ "${DEVBOX_AGENT:-0}" != 1 ]; then\n'
             "  exec " + shlex.quote(binary) + ' "$@"\nfi\n'
-            "exec " + command + ' "$@"\n').replace("\\\${", "\${")
+            "exec " + command + ' "$@"\n')
 
 
 def install_wrappers(binaries):
@@ -626,8 +626,8 @@ def git_environment(cfg, binary, args, cwd):
     helper = "!" + " ".join(shlex.quote(str(v)) for v in (sys.executable, SCRIPT, "_credential"))
     # Reset configured helpers and HTTP authorization headers before installing our helper.
     keys = git_output(binary, [*prefix, "config", "--name-only", "--get-regexp",
-                               r"^(credential(\..+)?\.helper|http(\..+)?\.extraheader)$"], cwd, env, optional=True)
-    entries = [(key, "") for key in dict.fromkeys(keys)]
+                               r"^(credential(\..+)?\.(helper|usehttppath)|http(\..+)?\.extraheader)$"], cwd, env, optional=True)
+    entries = [(key, "true" if key.lower().endswith(".usehttppath") else "") for key in dict.fromkeys(keys)]
     entries += [("credential.helper", ""), ("credential.https://github.com.helper", ""),
                 ("credential.https://github.com.helper", helper),
                 ("credential.https://github.com.useHttpPath", "true"),
