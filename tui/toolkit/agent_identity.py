@@ -30,6 +30,7 @@ REPO_RE = re.compile(r"[\w.-]+/[\w.-]+", re.ASCII)
 REMOTE_RE = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+?)(?:\.git)?/?", re.ASCII)
 SCRIPT = Path(__file__).resolve()
 REFRESH_MARGIN = 300
+MAX_KEY_BYTES = 128 * 1024
 
 
 def root():
@@ -50,6 +51,49 @@ def key_path(value):
     if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise ValueError("Private key must be a regular, user-owned file with mode 0600 (or 0400).")
     return path
+
+
+def copy_private_key(source, directory):
+    """Copy the checked bytes into a private, uniquely named credential file."""
+    credentials = private_dir(directory / "credentials")
+    fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise ValueError("Private key must be a regular, user-owned file with mode 0600 (or 0400).")
+        data = stream.read(MAX_KEY_BYTES + 1)
+    if not data or len(data) > MAX_KEY_BYTES:
+        raise ValueError("Private key must be nonempty and at most 128 KiB.")
+    fd, name = tempfile.mkstemp(prefix="key-", suffix=".pem", dir=credentials)
+    path = Path(name)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+    return path
+
+
+def managed_key(cfg, directory):
+    """Only files explicitly recorded as Devbox-owned may be deleted."""
+    if not cfg or cfg.get("managed_key") is not True:
+        return None
+    path = Path(cfg["key_path"])
+    if path.parent != directory / "credentials" or not re.fullmatch(r"key-[a-zA-Z0-9_]+\.pem", path.name):
+        raise ValueError("Invalid managed credential path. Review the identity configuration.")
+    return path
+
+
+def delete_managed_key(path):
+    if path is not None:
+        # Refuse a replaced/symlinked credential directory.
+        if path.parent.exists() or path.parent.is_symlink():
+            private_dir(path.parent)
+            path.unlink(missing_ok=True)
 
 
 def read_json(path, default=None):
@@ -91,7 +135,7 @@ def locked():
         os.close(fd)
 
 
-def config():
+def saved_config():
     directory = root()
     if not directory.exists():
         raise ValueError("Agent Identity is not configured. Run devbox agent identity setup.")
@@ -99,6 +143,16 @@ def config():
     value = read_json(directory / "config.json")
     if not value:
         raise ValueError("Agent Identity is not configured. Run devbox agent identity setup.")
+    return value
+
+
+def config():
+    value = saved_config()
+    owned = managed_key(value, root())
+    if owned is None:
+        raise ValueError("Legacy external PEM configuration. Run Setup / Reconfigure to import the key into Devbox.")
+    private_dir(owned.parent)
+    key_path(owned)
     return value
 
 
@@ -305,52 +359,81 @@ def diagnose(repo=None, *, cwd=None):
         return Diagnostic(False, "\n".join(lines), repositories)
 
 
-def setup(app_id, pem):
-    pem = key_path(pem)
+def setup(app_id, pem, *, cwd=None):
+    source = Path(pem).expanduser()
+    if not source.is_absolute() and cwd:
+        source = Path(cwd) / source
+    source = key_path(source)
     if app_id <= 0:
         raise ValueError("App ID must be positive.")
     gh = shutil.which("gh")
     if not gh or os.environ.get("DEVBOX_IDENTITY_REPO"):
         raise ValueError("Install gh and run setup outside an activated agent workspace.")
-    app = api("/app", app_jwt(app_id, pem))
-    if int(app["id"]) != app_id:
-        raise ValueError("App ID does not match the private key.")
-    slug = app["slug"]
-    if not re.fullmatch(r"[a-zA-Z0-9-]+", slug):
-        raise ValueError("Unexpected GitHub App slug.")
-    login = slug + "[bot]"
-    bot = api("/users/" + quote(login, safe=""))
-    if bot["login"].lower() != login.lower() or bot["type"] != "Bot":
-        raise ValueError("GitHub bot identity could not be verified.")
-    cfg = {"app_id": app_id, "key_path": str(pem), "login": login,
-           "email": f"{int(bot['id'])}+{login}@users.noreply.github.com",
-           "gh": str(Path(gh).absolute())}
     with locked() as directory:
-        bin_dir = private_dir(directory / "bin")
-        private_dir(directory / "gh")
-        command = " ".join(shlex.quote(str(v)) for v in (sys.executable, SCRIPT, "_gh"))
-        atomic_write(bin_dir / "gh", "#!/bin/sh\nexec " + command + ' "$@"\n', 0o700)
-        (directory / "tokens.json").unlink(missing_ok=True)
-        atomic_write(directory / "config.json", json.dumps(cfg))
-    return "Configured: " + login
+        config_path = directory / "config.json"
+        previous = read_json(config_path)
+        old_key = managed_key(previous, directory)
+        reuse = source == old_key
+        if reuse:
+            private_dir(source.parent)
+        pem = source if reuse else copy_private_key(source, directory)
+        committed = False
+        try:
+            # Authenticate the exact copied bytes before replacing the active configuration.
+            app = api("/app", app_jwt(app_id, pem))
+            if int(app["id"]) != app_id:
+                raise ValueError("App ID does not match the private key.")
+            slug = app["slug"]
+            if not re.fullmatch(r"[a-zA-Z0-9-]+", slug):
+                raise ValueError("Unexpected GitHub App slug.")
+            login = slug + "[bot]"
+            bot = api("/users/" + quote(login, safe=""))
+            if bot["login"].lower() != login.lower() or bot["type"] != "Bot":
+                raise ValueError("GitHub bot identity could not be verified.")
+            cfg = {"app_id": app_id, "key_path": str(pem), "managed_key": True, "login": login,
+                   "email": f"{int(bot['id'])}+{login}@users.noreply.github.com",
+                   "gh": str(Path(gh).absolute())}
+            bin_dir = private_dir(directory / "bin")
+            private_dir(directory / "gh")
+            command = " ".join(shlex.quote(str(v)) for v in (sys.executable, SCRIPT, "_gh"))
+            atomic_write(bin_dir / "gh", "#!/bin/sh\nexec " + command + ' "$@"\n', 0o700)
+            (directory / "tokens.json").unlink(missing_ok=True)
+            atomic_write(config_path, json.dumps(cfg))
+            committed = True
+        finally:
+            if not committed and not reuse:
+                delete_managed_key(pem)
+        if old_key is not None and old_key != pem:
+            try:
+                delete_managed_key(old_key)
+            except (OSError, ValueError):
+                return "Configured: " + login + "\nWarning: previous managed PEM could not be removed; review " + str(old_key)
+    return "Configured: " + login + "\nManaged PEM: stored in Devbox; external source preserved."
 
 
 def status():
     if not (root() / "config.json").exists():
         return "Agent Identity: Not configured"
-    cfg = config()
-    key_path(cfg["key_path"])
+    try:
+        cfg = config()
+    except ValueError as exc:
+        if str(exc).startswith("Legacy external PEM"):
+            return "Agent Identity: Import required\nRun Setup / Reconfigure to import the PEM."
+        raise
     if not (root() / "bin" / "gh").is_file() or not os.access(cfg["gh"], os.X_OK):
         raise ValueError("Identity launcher or GitHub CLI missing. Run setup again.")
-    return "Agent Identity: Configured\nProvider: GitHub App\nIdentity: " + cfg["login"] + "\nApp ID: " + str(cfg["app_id"])
+    return ("Agent Identity: Configured\nProvider: GitHub App\nIdentity: " + cfg["login"] +
+            "\nApp ID: " + str(cfg["app_id"]) + "\nKey storage: Managed by Devbox")
 
 
 def remove():
     with locked() as directory:
         # Retain the shim so already-active shells fail closed rather than finding personal gh.
+        previous = read_json(directory / "config.json")
+        delete_managed_key(managed_key(previous, directory))
         (directory / "tokens.json").unlink(missing_ok=True)
         (directory / "config.json").unlink(missing_ok=True)
-    return "Local identity removed. Original PEM and GitHub App installation preserved."
+    return "Local identity and managed PEM removed. External source PEM and GitHub App installation preserved."
 
 
 def environment(cwd):
@@ -453,13 +536,13 @@ def main(argv=None, cwd=None):
     try:
         if opt.action == "setup":
             if not opt.yes:
-                print("Preview: configure local GitHub App identity. Add --yes to apply.")
+                print("Preview: configure GitHub App identity and copy the PEM into Devbox private storage. Add --yes to apply.")
                 return 0
             if (opt.app_id is None or not opt.key) and not sys.stdin.isatty():
                 raise ValueError("Supply --app-id and --key in non-interactive mode.")
             app_id = opt.app_id if opt.app_id is not None else int(input("GitHub App ID: "))
             pem = opt.key or input("Private key (.pem) path: ").strip()
-            print(setup(app_id, pem))
+            print(setup(app_id, pem, cwd=cwd))
         elif opt.action == "status":
             print(status())
         elif opt.action == "test":
@@ -470,7 +553,7 @@ def main(argv=None, cwd=None):
             print(environment(cwd))
         elif opt.action == "remove":
             if not opt.yes:
-                print("Preview: remove local identity and cached tokens, preserve PEM and App. Add --yes to apply.")
+                print("Preview: remove local identity, managed PEM and cached tokens; preserve external source PEM and App. Add --yes to apply.")
                 return 0
             print(remove())
         return 0
