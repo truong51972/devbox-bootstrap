@@ -55,7 +55,7 @@ def main(argv=None):
             for action in ACTIONS:
                 print(f"{action.id.replace('.', ' ', 1):<30} {action.description}")
             print("\nManaged: sys terminate PID, docker start|stop|restart CONTAINER (preview unless --yes)")
-            print("Other: env install|upgrade, agent setup|integrate, storage scan|clean, health doctor|preflight, run [ID] [--yes]")
+            print("Other: env install|upgrade, agent setup|integrate|identity, storage scan|clean, health doctor|preflight, run [ID] [--yes]")
             return 0
         if len(argv) >= 2 and argv[-1] in ("--help", "-h"):
             key = ".".join(argv[:-1])
@@ -71,6 +71,9 @@ def main(argv=None):
                     for action in matches:
                         print(command_example(action.id, action.guide), "—", action.description)
                     return 0
+        if argv[:2] == ["agent", "identity"]:
+            from . import agent_identity
+            return agent_identity.main(argv[2:], cwd)
         legacy(argv)
         if argv[:2] == ["agent", "setup"]:
             args = argv[2:]

@@ -1,0 +1,80 @@
+"""Agent Identity contracts; no real keys or GitHub network calls."""
+import io
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from tui.toolkit import agent_identity as ai
+
+
+class IdentityTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.directory = Path(self.tmp.name) / "identity"
+        self.root_patch = patch.object(ai, "root", return_value=self.directory)
+        self.root_patch.start()
+        self.addCleanup(self.root_patch.stop)
+        ai.private_dir(self.directory)
+        self.cfg = {"app_id": 123, "key_path": "/unused", "login": "soren[bot]",
+                    "email": "123+soren[bot]@users.noreply.github.com", "gh": "/usr/bin/gh"}
+        ai.atomic_write(self.directory / "config.json", json.dumps(self.cfg))
+
+    def test_repo_validation(self):
+        self.assertEqual(ai.remote_repo("https://github.com/Owner/Repo.git"), "owner/repo")
+        for bad in ("git@github.com:owner/repo.git", "https://secret@github.com/o/r",
+                    "https://github.com.evil/o/r"):
+            with self.assertRaises(ValueError):
+                ai.remote_repo(bad)
+
+    @patch.object(ai, "app_jwt", return_value="jwt")
+    @patch.object(ai, "api")
+    def test_cache_scoped_and_refreshed(self, api, jwt):
+        api.side_effect = [{"id": 22}, {"token": "secret", "expires_at": "2099-01-01T00:00:00Z"},
+                           {"id": 22}, {"token": "new", "expires_at": "2099-01-01T00:00:00Z"}]
+        self.assertEqual(ai.token_for("owner/repo"), "secret")
+        self.assertEqual(ai.token_for("owner/repo"), "secret")
+        self.assertEqual(api.call_count, 2)
+        self.assertEqual(api.call_args.args[2], {"repositories": ["repo"]})
+        self.assertEqual(ai.token_for("owner/repo", fresh=True), "new")
+        self.assertEqual((self.directory / "tokens.json").stat().st_mode & 0o777, 0o600)
+
+    @patch.object(ai, "current_repo", return_value="owner/repo")
+    def test_env_no_token_and_no_global_config(self, current):
+        (self.directory / "bin").mkdir()
+        (self.directory / "bin" / "gh").touch()
+        with patch.dict(os.environ, {"PATH": "/usr/bin", "GIT_CONFIG_COUNT": "0"}):
+            out = ai.environment(".")
+        self.assertIn("unset GH_TOKEN GITHUB_TOKEN", out)
+        self.assertIn("GIT_CONFIG_COUNT=3", out)
+        self.assertIn("GIT_SSH_COMMAND=/bin/false", out)
+        self.assertIn("GIT_AUTHOR_EMAIL=", out)
+        self.assertNotIn("private-key", out)
+
+    @patch.object(ai, "token_for", return_value="secret")
+    def test_credential_refuses_other_repository(self, token):
+        with patch.dict(os.environ, {"DEVBOX_IDENTITY_REPO": "owner/repo"}):
+            with patch("sys.stdin", io.StringIO("protocol=https\nhost=github.com\npath=owner/other.git\n\n")), patch("sys.stdout", new_callable=io.StringIO) as output:
+                ai.credential("get")
+                self.assertEqual(output.getvalue().strip(), "quit=1")
+            token.assert_not_called()
+            with patch("sys.stdin", io.StringIO("protocol=https\nhost=github.com\npath=owner/repo.git\n\n")), patch("sys.stdout", new_callable=io.StringIO) as output:
+                ai.credential("get")
+                self.assertIn("password=secret", output.getvalue())
+
+    def test_remove_preserves_shim(self):
+        (self.directory / "bin").mkdir()
+        shim = self.directory / "bin" / "gh"
+        shim.touch()
+        ai.remove()
+        self.assertTrue(shim.exists())
+        self.assertFalse((self.directory / "config.json").exists())
+        with self.assertRaises(ValueError):
+            ai.config()
+
+
+if __name__ == "__main__":
+    unittest.main()
