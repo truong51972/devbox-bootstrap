@@ -22,7 +22,6 @@ from .registry import ACTIONS, BY_ID, execute
 from .operations import prepare, apply
 from .settings import favorites, toggle_favorite, set_preference, startup_updates, inventory_ttl, settings_path
 from .workflows import list_workflows
-from .identity_screens import IdentityScreens
 from .native import safe_text, NativeError
 from .ux import ToolkitUX, action_help, validate_form
 from .guidance import guide_for
@@ -53,9 +52,8 @@ LEGACY_ENTRIES = (
 )
 
 
-class ToolkitScreens(ToolkitUX, ResourceScreens, IdentityScreens):
+class ToolkitScreens(ToolkitUX, ResourceScreens):
     def init_toolkit(self):
-        self.init_identity()
         self.toolkit_cwd = os.environ.get("DEVBOX_INVOCATION_CWD") or str(Path.cwd())
         self.toolkit_category = None
         self.toolkit_key = ""
@@ -132,7 +130,6 @@ class ToolkitScreens(ToolkitUX, ResourceScreens, IdentityScreens):
 
     def build_toolkit_views(self):
         self.build_resource_views()
-        self.build_identity_views()
         self.views["toolkit_ai_setup"] = self._page("AI Agents / Setup", HSplit([
             self._text(self.ai_setup_summary, height=3), self._divider(),
             DynamicContainer(self.ai_setup_layout), DynamicContainer(self._filter_layout),
@@ -306,7 +303,6 @@ class ToolkitScreens(ToolkitUX, ResourceScreens, IdentityScreens):
             rows = [r for r in rows if r.group not in ("Environment", "Coding Agents")]
             rows += [Entry("workspace:environment", "Development Tools", "Manage", description="Install, update and inspect tools"),
                      Entry("workspace:agents", "AI Agents", "Manage", description="Install, update and configure AI agents"),
-                     Entry("workspace:agent_identity", "Agent Identity", "Manage", description="Configure and diagnose a GitHub App identity"),
                      Entry("workspace:devbox_info", "Info", "Devbox", description="Devbox source status and workstation overview"),
                      Entry("workspace:update", "Update Devbox source", "Devbox", description="Fast-forward Devbox and exit on success."),
                      Entry("workspace:favorites", "Favorites", "Quick access", description="Saved actions")]

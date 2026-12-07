@@ -418,31 +418,3 @@ Info also displays the official repository URL (`https://github.com/truong51972/
 Use `D` or Delete on a verified agent installation to review uninstall. Credentials, settings, sessions and skills are preserved. Unknown providers remain blocked. Graphify is installed with `uv tool install graphifyy`; install uv first. OpenCode 2 uses `@opencode/cli`, while existing npm OpenCode 1 stays on its original provider. RTK legacy binaries at `~/.local/bin/rtk` can be adopted only after matching the executable inside a checksum-verified official release archive. The integration detail shows installed agents only.
 
 
-## Agent Identity (GitHub App)
-
-Optional transparent Git/GH dispatch for coding agents. Open **Agent Identity** from the main menu or use the CLI. Requires Git, GitHub CLI, OpenSSL and a user-owned source PEM (0600 or 0400). Setup imports and verifies the PEM into private managed storage, preserving the original. Install the App on intended repositories with necessary permissions.
-
-```bash
-devbox agent identity setup --app-id 123456 --key /path/to/app.pem --yes
-# Already configured on an older Devbox? Reuse the managed key and install wrappers:
-devbox agent identity repair --yes
-devbox agent identity status
-devbox agent identity test owner/repo
-```
-
-Setup/repair installs Devbox-owned thin executable wrappers at ~/.local/bin/git and ~/.local/bin/gh. Ensure ~/.local/bin precedes the original executables in PATH (normal Devbox installation); use status/test to verify. Existing non-Devbox files are never overwritten. No shell startup hook, per-agent integration or global Git config mutation is required. The wrapper calls the original executable unchanged when DEVBOX_AGENT is unset or not 1.
-
-```bash
-# Human mode (unchanged)
-git push
-# Agent mode, including inherited subprocesses
-DEVBOX_AGENT=1 codex
-DEVBOX_AGENT=1 git -C /path/to/worktree push
-DEVBOX_AGENT=1 gh pr list -R owner/repo
-```
-
-Agent mode resolves the repository on each invocation, including Git -C and GH -R/explicit repository API paths. Standard github.com HTTPS and SSH origins are supported; effective fetch/push URLs must identify one repository. SSH URLs are rewritten to HTTPS only for the invocation. Conflicting rewrites or unsupported origins fail closed; original remote configuration remains unchanged. Git credential helper uses repository-scoped App tokens, cached and renewed on demand; GH receives the token only in its child environment. Git author and committer are the verified bot. Agent mode restricts Git transport to HTTPS; SSH, local/file transport and alternate repository credentials are not supported. For clone, use an explicit standard github.com URL. GH auth and host overrides are not supported in agent mode. Some GH operations require user credentials or permissions unsupported by Apps.
-
-The old identity env command is deprecated and now only sets the flag and wrapper PATH. Remove old activation snippets and restart previously activated shells. Direct GitHub API/MCP, absolute executable paths, aliases/functions that bypass PATH or agents that remove DEVBOX_AGENT/PATH can bypass dispatch. This is identity routing, not a security sandbox. Do not run Devbox setup/update/remove from agent mode.
-
-The managed config, key and token cache are private files under $XDG_CONFIG_HOME/devbox-bootstrap/agent-identity (default ~/.config/devbox-bootstrap/agent-identity). External PEM paths are not used for authentication; reconfigure legacy installs once. Repair installs/refreshes wrappers without re-importing a managed key or calling GitHub. Test checks PATH, GitHub App authentication, a read-only repository API call, real Git SSH rewrite and bot author in a temporary repo, and GH wrapper dispatch. It does not verify write permissions or every installed repository. For an opt-in real write test, run `bash /path/to/devbox-bootstrap/utils/agent-identity-poc.sh OWNER/REPO` from a disposable GitHub repository in a normal human shell. It creates a temporary worktree, branch, Issue and PR, never merges, and attempts cleanup on exit. Remove deletes only Devbox-owned wrappers, managed PEM, config and token cache and preserves the original PEM and App installation. Exit all agent shells before removal; after removal normal PATH lookup uses the original Git/GH. Revoke the App key/installation in GitHub if compromised.
