@@ -29,24 +29,24 @@ class IdentityScreens:
         ], on_enter=self.identity_setup_submit, on_back=self.back, on_help=self._show_help,
             on_change=self._invalidate, get_columns=self.columns)
         self.identity_remove_choices = KeyboardList([
-            Entry("cancel", "Cancel — no changes"), Entry("remove", "Remove local configuration and token cache"),
+            Entry("cancel", "Cancel — no changes"), Entry("remove", "Remove local configuration, managed PEM and cache"),
         ], on_enter=self.identity_remove_submit, on_back=self.back, on_help=self._show_help,
             on_change=self._invalidate, get_columns=self.columns)
 
     def build_identity_views(self):
         self.views["identity"] = self._page("Agent Identity", HSplit([
-            self._text(self.identity_summary, height=5), self._divider(),
+            self._text(self.identity_summary, height=6), self._divider(),
             self.identity_actions.window, self._divider(), self.identity_report,
         ]), "↑↓ Choose  Enter Open  R Refresh  Tab Report  Esc Back")
         self.identity_actions.window.height = Dimension(min=3, preferred=7)
         self.views["identity_setup"] = self._page("Agent Identity / Setup", HSplit([
             self._text(lambda: "  GitHub App ID (numeric)", height=1), self.identity_app_id,
             self._text(lambda: "  Private key (.pem) path — mode 0600", height=1), self.identity_key,
-            self._text(lambda: "  Original PEM stays in place. No secrets copied to the repository.", height=2),
+            self._text(lambda: "  Devbox copies the PEM into private storage (0600). External source stays in place.", height=2),
             self.identity_setup_choices.window,
         ]), "Tab Next field  Enter Confirm on choice  Esc Back")
         self.views["identity_remove"] = self._page("Agent Identity / Remove", HSplit([
-            self._text(lambda: "  Remove local configuration and cache. Preserve the PEM and GitHub App installation.", height=3),
+            self._text(lambda: "  Remove local configuration, managed PEM and cache. Preserve the external source PEM and GitHub App installation.", height=3),
             self.identity_remove_choices.window,
         ]), "↑↓ Choose  Enter Confirm  Esc Back")
 
@@ -143,9 +143,8 @@ class IdentityScreens:
                 self._notice(self.identity_state, style="class:installed" if result.ok else "class:error")
             else:
                 fn = identity.setup if action == "setup" else identity.remove
-                result = await asyncio.to_thread(fn, *args)
+                result = await asyncio.to_thread(fn, *args, **({"cwd": self.toolkit_cwd} if action == "setup" else {}))
                 self.identity_state = "Not checked"
-                self.identity_repositories = ()
                 self.identity_report.text = safe_text(result)
                 self._notice("Completed.", style="class:installed")
         except (ValueError, RuntimeError, OSError, KeyError, TypeError, subprocess.SubprocessError) as exc:

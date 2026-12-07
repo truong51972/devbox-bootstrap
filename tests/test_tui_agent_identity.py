@@ -143,6 +143,92 @@ class IdentityTests(unittest.TestCase):
         app.back()
         self.assertEqual(app.screen, "home")
 
+    def source_pem(self, name="original.pem", content=b"synthetic private key bytes"):
+        path = Path(self.tmp.name) / name
+        path.write_bytes(content)
+        path.chmod(0o600)
+        return path
+
+    def setup_mocked(self, source, app_id=123, cwd=None):
+        with patch.dict(os.environ, {"DEVBOX_IDENTITY_REPO": ""}), \
+                patch.object(ai.shutil, "which", return_value="/bin/true"), \
+                patch.object(ai, "app_jwt", return_value="jwt") as signing, \
+                patch.object(ai, "api", side_effect=[{"id": app_id, "slug": "soren"},
+                                                     {"id": 42, "login": "soren[bot]", "type": "Bot"}]):
+            result = ai.setup(app_id, source, cwd=cwd)
+        return result, signing.call_args.args[1]
+
+    def test_setup_copies_verified_key_and_persists(self):
+        source = self.source_pem()
+        result, signed_path = self.setup_mocked(source.name, cwd=source.parent)
+        cfg = ai.config()
+        managed = Path(cfg["key_path"])
+        self.assertTrue(cfg["managed_key"])
+        self.assertEqual(managed, signed_path)
+        self.assertNotEqual(managed, source)
+        self.assertEqual(managed.parent, self.directory / "credentials")
+        self.assertEqual(managed.read_bytes(), source.read_bytes())
+        self.assertEqual(managed.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(managed.parent.stat().st_mode & 0o777, 0o700)
+        self.assertEqual((self.directory / "config.json").stat().st_mode & 0o777, 0o600)
+        self.assertNotIn("synthetic private key bytes", result)
+        # A separate config read/status must continue to work after the source is moved.
+        moved = source.with_name("original-moved.pem")
+        source.rename(moved)
+        self.assertIn("Managed by Devbox", ai.status())
+        self.assertEqual(ai.config()["key_path"], str(managed))
+        ai.remove()
+        self.assertFalse(managed.exists())
+        self.assertTrue(moved.exists())
+
+    def test_reconfigure_rotates_owned_key_but_keeps_external_sources(self):
+        original = self.source_pem()
+        replacement = self.source_pem("replacement.pem", b"replacement bytes")
+        self.setup_mocked(original)
+        old = Path(ai.config()["key_path"])
+        self.setup_mocked(replacement)
+        new = Path(ai.config()["key_path"])
+        self.assertFalse(old.exists())
+        self.assertTrue(original.exists())
+        self.assertEqual(new.read_bytes(), replacement.read_bytes())
+        self.setup_mocked(new)
+        self.assertEqual(Path(ai.config()["key_path"]), new)
+        ai.remove()
+        self.assertFalse(new.exists())
+        self.assertTrue(replacement.exists())
+
+    def test_failed_setup_preserves_active_key_and_configuration(self):
+        original = self.source_pem()
+        replacement = self.source_pem("replacement.pem", b"replacement bytes")
+        self.setup_mocked(original)
+        before = ai.config()
+        with patch.dict(os.environ, {"DEVBOX_IDENTITY_REPO": ""}), \
+                patch.object(ai.shutil, "which", return_value="/bin/true"), \
+                patch.object(ai, "app_jwt", return_value="jwt"), \
+                patch.object(ai, "api", side_effect=RuntimeError("Authentication failed")):
+            with self.assertRaises(RuntimeError):
+                ai.setup(123, replacement)
+        self.assertEqual(ai.config(), before)
+        self.assertEqual(list((self.directory / "credentials").glob("*.pem")), [Path(before["key_path"])])
+        self.assertTrue(replacement.exists())
+
+    def test_remove_never_deletes_legacy_external_key(self):
+        source = self.source_pem()
+        ai.atomic_write(self.directory / "config.json", json.dumps(dict(self.cfg, key_path=str(source))))
+        ai.remove()
+        self.assertTrue(source.exists())
+
+    def test_setup_rejects_symlink_and_unsafe_source(self):
+        source = self.source_pem()
+        alias = source.with_name("alias.pem")
+        alias.symlink_to(source)
+        with self.assertRaises(ValueError):
+            self.setup_mocked(alias)
+        source.chmod(0o644)
+        with self.assertRaises(ValueError):
+            self.setup_mocked(source)
+        self.assertFalse((self.directory / "credentials").exists())
+
     def test_remove_preserves_shim(self):
         (self.directory / "bin").mkdir()
         shim = self.directory / "bin" / "gh"
