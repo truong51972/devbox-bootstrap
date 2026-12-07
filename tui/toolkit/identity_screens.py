@@ -93,7 +93,7 @@ class IdentityScreens:
             self.identity_app_id.text = ""
             self.identity_key.text = ""
             try:
-                cfg = identity.config()
+                cfg = identity.saved_config()
                 self.identity_app_id.text = str(cfg["app_id"])
                 self.identity_key.text = str(cfg["key_path"])
             except (ValueError, OSError, RuntimeError, KeyError, TypeError):

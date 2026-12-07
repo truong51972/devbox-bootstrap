@@ -420,7 +420,7 @@ Use `D` or Delete on a verified agent installation to review uninstall. Credenti
 
 ## Agent Identity (GitHub App)
 
-Optional local GitHub App authentication for agent worktrees. Open **Agent Identity** directly from the main menu for setup, status, repository discovery, test and remove, or use the CLI. Requires Git, GitHub CLI, OpenSSL and a user-owned source PEM with mode `0600` (or `0400`). Setup copies the PEM into Devbox private credential storage (mode `0600` inside a `0700` directory), authenticates the copy, and preserves the external source. Existing external-path configurations remain usable; run Setup / Reconfigure with the existing PEM to import it. Install the App on the intended repositories and grant only necessary permissions.
+Optional local GitHub App authentication for agent worktrees. Open **Agent Identity** directly from the main menu for setup, status, repository discovery, test and remove, or use the CLI. Requires Git, GitHub CLI, OpenSSL and a user-owned source PEM with mode `0600` (or `0400`). Setup copies the PEM into Devbox private credential storage (mode `0600` inside a `0700` directory), authenticates the copy, and preserves the external source. External-path configurations are not accepted for authentication. If upgrading from a legacy configuration, run Setup / Reconfigure once to import the existing PEM; the UI prefills the previous path only as an import source. Install the App on the intended repositories and grant only necessary permissions.
 
 ```bash
 devbox agent identity setup --app-id 123456 --key ~/.config/agent-identity/soren/private-key.pem --yes

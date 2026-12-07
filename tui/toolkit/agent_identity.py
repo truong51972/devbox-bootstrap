@@ -135,7 +135,7 @@ def locked():
         os.close(fd)
 
 
-def config():
+def saved_config():
     directory = root()
     if not directory.exists():
         raise ValueError("Agent Identity is not configured. Run devbox agent identity setup.")
@@ -143,6 +143,16 @@ def config():
     value = read_json(directory / "config.json")
     if not value:
         raise ValueError("Agent Identity is not configured. Run devbox agent identity setup.")
+    return value
+
+
+def config():
+    value = saved_config()
+    owned = managed_key(value, root())
+    if owned is None:
+        raise ValueError("Legacy external PEM configuration. Run Setup / Reconfigure to import the key into Devbox.")
+    private_dir(owned.parent)
+    key_path(owned)
     return value
 
 
@@ -404,16 +414,16 @@ def setup(app_id, pem, *, cwd=None):
 def status():
     if not (root() / "config.json").exists():
         return "Agent Identity: Not configured"
-    cfg = config()
-    key_path(cfg["key_path"])
-    owned = managed_key(cfg, root())
-    if owned is not None:
-        private_dir(owned.parent)
+    try:
+        cfg = config()
+    except ValueError as exc:
+        if str(exc).startswith("Legacy external PEM"):
+            return "Agent Identity: Import required\nRun Setup / Reconfigure to import the PEM."
+        raise
     if not (root() / "bin" / "gh").is_file() or not os.access(cfg["gh"], os.X_OK):
         raise ValueError("Identity launcher or GitHub CLI missing. Run setup again.")
-    storage = "Managed by Devbox" if owned else "External (reconfigure to import)"
     return ("Agent Identity: Configured\nProvider: GitHub App\nIdentity: " + cfg["login"] +
-            "\nApp ID: " + str(cfg["app_id"]) + "\nKey storage: " + storage)
+            "\nApp ID: " + str(cfg["app_id"]) + "\nKey storage: Managed by Devbox")
 
 
 def remove():

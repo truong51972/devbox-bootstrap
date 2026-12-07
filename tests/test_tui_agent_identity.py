@@ -21,7 +21,8 @@ class IdentityTests(unittest.TestCase):
         self.root_patch.start()
         self.addCleanup(self.root_patch.stop)
         ai.private_dir(self.directory)
-        self.cfg = {"app_id": 123, "key_path": "/unused", "login": "soren[bot]",
+        self.managed = ai.copy_private_key(self.source_pem("fixture.pem"), self.directory)
+        self.cfg = {"app_id": 123, "key_path": str(self.managed), "managed_key": True, "login": "soren[bot]",
                     "email": "123+soren[bot]@users.noreply.github.com", "gh": "/usr/bin/gh"}
         ai.atomic_write(self.directory / "config.json", json.dumps(self.cfg))
 
@@ -212,9 +213,28 @@ class IdentityTests(unittest.TestCase):
         self.assertEqual(list((self.directory / "credentials").glob("*.pem")), [Path(before["key_path"])])
         self.assertTrue(replacement.exists())
 
+    def test_legacy_config_requires_import_before_authentication(self):
+        source = self.source_pem()
+        legacy = dict(self.cfg, key_path=str(source))
+        legacy.pop("managed_key")
+        ai.atomic_write(self.directory / "config.json", json.dumps(legacy))
+        self.assertIn("Import required", ai.status())
+        with patch.object(ai, "api") as api:
+            with self.assertRaisesRegex(ValueError, "import"):
+                ai.token_for("owner/repo")
+            with self.assertRaisesRegex(ValueError, "import"):
+                ai.environment(".")
+            self.assertFalse(ai.diagnose("owner/repo").ok)
+            api.assert_not_called()
+        self.assertEqual(ai.saved_config()["key_path"], str(source))
+        self.setup_mocked(source)
+        self.assertTrue(ai.config()["managed_key"])
+        self.assertNotEqual(ai.config()["key_path"], str(source))
+        self.assertTrue(source.exists())
+
     def test_remove_never_deletes_legacy_external_key(self):
         source = self.source_pem()
-        ai.atomic_write(self.directory / "config.json", json.dumps(dict(self.cfg, key_path=str(source))))
+        ai.atomic_write(self.directory / "config.json", json.dumps(dict(self.cfg, key_path=str(source), managed_key=False)))
         ai.remove()
         self.assertTrue(source.exists())
 
@@ -227,7 +247,7 @@ class IdentityTests(unittest.TestCase):
         source.chmod(0o644)
         with self.assertRaises(ValueError):
             self.setup_mocked(source)
-        self.assertFalse((self.directory / "credentials").exists())
+        self.assertEqual(list((self.directory / "credentials").glob("*.pem")), [self.managed])
 
     def test_remove_preserves_shim(self):
         (self.directory / "bin").mkdir()
