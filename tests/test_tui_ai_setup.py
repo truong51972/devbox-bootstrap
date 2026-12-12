@@ -9,27 +9,29 @@ from tui.toolkit.cli import main
 
 
 class AgentSetupTests(unittest.TestCase):
-    def test_preset_is_codex_only_and_explicit_skills(self):
+    def test_preset_is_codex_only_and_no_individual_skills(self):
         keys = agent_setup.DEFAULT
         self.assertIn("codex", keys)
         self.assertTrue({"rtk", "skills-cli", "ponytail"} <= set(keys))
-        self.assertEqual(len([k for k in keys if k.startswith("skill:")]), 6)
+        self.assertFalse(any(k.startswith("skill:") for k in agent_setup.BY_KEY))
+        self.assertIn("graphify", agent_setup.BY_KEY)
+        self.assertIn("agy", agent_setup.BY_KEY)
         self.assertFalse(set(keys) & {"claude", "copilot", "opencode", "gemini", "agy"})
         self.assertNotIn("--all", agent_setup.plan(keys).command)
-        self.assertEqual(agent_setup.selection(("skill:context-management",)),
-                         ("codex", "skills-cli", "skill:context-management"))
+        self.assertEqual(agent_setup.selection(("graphify",)), ("graphify",))
+        with self.assertRaises(ValueError):
+            agent_setup.selection(("skill:context-management",))
         self.assertEqual(agent_setup.selection(("copilot",)), ("copilot",))
         for keys in ((), ("bad",), ("codex", "codex")):
             with self.assertRaises(ValueError):
                 agent_setup.selection(keys)
 
-    def test_optional_new_agents(self):
-        for key, executable in (("opencode", "opencode"), ("agy", "agy")):
+    def test_optional_agent_setup_selection(self):
+        for key in ("opencode", "agy"):
             self.assertNotIn(key, agent_setup.DEFAULT)
-            self.assertEqual(agent_setup.BY_KEY[key].executable, executable)
+            self.assertEqual(agent_setup.BY_KEY[key].executable, key)
             self.assertEqual(agent_setup.selection((key,)), (key,))
             self.assertEqual(agent_setup.plan((key,)).command[-1], key)
-        self.assertEqual(agent_setup.BY_KEY["opencode"].title, "OpenCode 2")
 
     def test_cli_preview_and_confirmation(self):
         with patch("tui.toolkit.cli.run") as run, patch("sys.stdout", new_callable=io.StringIO) as out:

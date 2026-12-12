@@ -40,7 +40,7 @@ MANAGED = {
 LEGACY_ENTRIES = (
     ("install", "Install tools", "Environment", "Select components and review the install plan."),
     ("upgrade", "Upgrade tools", "Environment", "Upgrade installed components through their managers."),
-    ("ai-setup", "Setup AI agents & skills", "Coding Agents", "Select agent CLIs, tools and Coding Kit skills. A selects the Codex preset."),
+    ("ai-setup", "Setup AI agents", "Coding Agents", "Select agent CLIs and tools. A selects the Codex preset."),
     ("agent-install", "Install agent extensions", "Coding Agents", "Select RTK, Skills CLI or Ponytail."),
     ("rtk-install", "Configure RTK targets", "Coding Agents", "Choose RTK agent targets independently."),
     ("ponytail-install", "Configure Ponytail targets", "Coding Agents", "Choose Ponytail agent targets independently."),
@@ -163,7 +163,7 @@ class ToolkitScreens(ToolkitUX, ResourceScreens):
 
     def ai_setup_summary(self):
         return [("class:title", "  CODEX-FIRST AI SETUP\n"),
-                ("class:muted", "  Integrations and Coding Kit skills target Codex globally. Other CLIs are optional.\n"),
+                ("class:muted", "  Integrations target Codex globally; manage individual skills with Skills CLI. Other CLIs are optional.\n"),
                 ("class:running", f"  {len(self.ai_setup_list.current_values)} selected · a restores recommended preset")]
 
     def ai_setup_layout(self):

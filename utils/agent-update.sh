@@ -17,6 +17,10 @@ export PATH="$PATH:$HOME/.local/bin"
 binary="$(command -v "$1")"
 [[ "$binary" == "$HOME/.local/bin/$1" && -L "$binary" ]] || { echo 'External CLI; refusing replacement.' >&2; exit 1; }
 target="$(readlink -f "$binary")"
+# Keep a verified legacy OpenCode installation on its original npm package.
+if [[ "$1" == opencode && "$target" == "$HOME/.local/lib/node_modules/opencode-ai/"* ]]; then
+    package=opencode-ai
+fi
 package_root="$(readlink -f "$HOME/.local/lib/node_modules/$package")"
 [[ "$target" == "$package_root/"* && -f "$package_root/package.json" ]] || exit 1
 node -e 'const p=require(process.argv[1]); if(p.name!==process.argv[2]) process.exit(1)' "$package_root/package.json" "$package"
