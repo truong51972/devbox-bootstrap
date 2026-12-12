@@ -381,16 +381,17 @@ The compatibility job runs Python tests on Ubuntu 22.04 and 24.04; the main job 
 
 ## AI Agents setup
 
-Open **AI Agents → Setup AI agents**. The recommended preset (press `a`) selects Codex, RTK, Ponytail, Skills CLI, and no individual skills. Other coding agent CLIs are optional and never selected by the preset. Space toggles items, Enter reviews the exact plan, and Yes applies it. Dependencies are included automatically. Integrations target Codex globally; use the existing per-agent integration actions for other agents. Existing executable installations are preserved. Antigravity remains discoverable and configurable when installed externally.
+Open **AI Agents → Setup AI agents**. The recommended preset (press `a`) selects Codex, RTK, Ponytail, Skills CLI, and no individual skills. Other coding agent CLIs are optional and never selected by the preset. Space toggles items, Enter reviews the exact plan, and Yes applies it. Dependencies are included automatically. Integrations target Codex globally; use the existing per-agent integration actions for other agents. Existing executable installations are preserved. OpenCode 2 and Antigravity CLI (`agy`) are optional installable resources. Existing OpenCode installations are preserved; verified npm OpenCode 1 installations update only through their original package. AGY uses Google's native installer; Devbox enables native updates only for installations with a matching ownership receipt.
 
 ```bash
 devbox agent setup                            # preview preset
 devbox agent setup --yes                      # apply preset
 devbox agent setup codex graphify # preview subset
 devbox agent setup copilot --yes              # optional CLI only
+devbox agent setup opencode agy --yes         # optional OpenCode 2 and Antigravity CLI
 ```
 
-Node.js and npm are prerequisites (Skills CLI needs Node.js >=22.20). The installer does not log in, configure authentication, upgrade existing CLIs. Packages are downloaded from their upstream sources when explicitly confirmed. Install and update skills directly with Skills CLI; Devbox does not maintain skill inventories.
+Node.js and npm are prerequisites for npm-based installs (Skills CLI needs Node.js >=22.20). AGY requires curl when installing, not npm. The installer does not log in, configure authentication, upgrade existing CLIs. Packages are downloaded from their upstream sources when explicitly confirmed. Install and update skills directly with Skills CLI; Devbox does not maintain skill inventories.
 
 
 ### Unified resource workspaces

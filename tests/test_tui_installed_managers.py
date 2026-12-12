@@ -26,6 +26,54 @@ class InstalledManagerTests(unittest.TestCase):
             self.assertEqual(route.prefix, str(prefix))
             self.assertEqual(route.version, "1.2.3")
 
+    def test_opencode_updates_original_npm_package(self):
+        for name in ("opencode-ai", "@opencode/cli"):
+            with self.subTest(package=name), TemporaryDirectory() as tmp:
+                prefix = Path(tmp)
+                package = prefix / "lib/node_modules" / name
+                package.mkdir(parents=True)
+                (package / "cli.js").touch()
+                (package / "package.json").write_text(json.dumps({
+                    "name": name, "version": "1.0.0" if name == "opencode-ai" else "2.0.0",
+                    "bin": {"opencode": "cli.js"},
+                }))
+                binary = prefix / "bin/opencode"
+                binary.parent.mkdir()
+                binary.symlink_to(package / "cli.js")
+                def which(key):
+                    return str(binary) if key == "opencode" else "/usr/bin/npm"
+                with patch.object(m.shutil, "which", side_effect=which), patch.object(m.subprocess, "run") as run:
+                    route = m.detect("opencode", str(binary))
+                    self.assertEqual(route.kind, "npm")
+                    self.assertEqual(route.package, name)
+                    m.execute("opencode", str(binary), route.kind, route.prefix)
+                    self.assertEqual(run.call_args.args[0], [
+                        "npm", "update", "--global", "--prefix", str(prefix),
+                        "--no-audit", "--no-fund", name,
+                    ])
+
+    def test_agy_update_requires_and_refreshes_ownership_receipt(self):
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            binary = home / ".local/bin/agy"
+            binary.parent.mkdir(parents=True)
+            binary.write_bytes(b"original")
+            receipt = home / ".local/state/devbox-bootstrap/managed/agy.sha256"
+            receipt.parent.mkdir(parents=True)
+            def update(*args, **kwargs):
+                binary.write_bytes(b"updated")
+            with patch.object(m.Path, "home", return_value=home), patch.object(m.shutil, "which", return_value=str(binary)), patch.object(m.subprocess, "run", side_effect=update) as run:
+                self.assertIsNone(m.detect("agy", str(binary)))
+                receipt.write_text("wrong")
+                self.assertIsNone(m.detect("agy", str(binary)))
+                receipt.write_text(m.binary_digest(binary) + "\n")
+                route = m.detect("agy", str(binary))
+                self.assertEqual(route.kind, "agy-native")
+                m.execute("agy", str(binary), route.kind, route.prefix)
+                self.assertEqual(run.call_args.args[0], [str(binary), "update"])
+                self.assertEqual(receipt.read_text().strip(), m.binary_digest(binary))
+                self.assertEqual(m.detect("agy", str(binary)).kind, "agy-native")
+
     def test_unrelated_symlink_is_not_npm_install(self):
         with TemporaryDirectory() as tmp:
             binary = Path(tmp) / "bin/codex"
