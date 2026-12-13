@@ -25,6 +25,7 @@ COMPONENTS = (
     ("direnv", "direnv"),
     ("rtk", "RTK (token optimizer)"),
     ("skills-cli", "Skills CLI"),
+    ("rulesync", "Rulesync"),
     ("ponytail", "Ponytail (agent plugin)"),
     ("tmux", "tmux"),
     ("btop", "btop"),
@@ -36,7 +37,7 @@ GROUPS = (
     ("DEVELOPER TOOLS", ("uv", "zoxide", "fzf", "ripgrep", "bat-fd", "direnv", "tmux", "btop", "gh", "jq")),
     ("CONTAINERS", ("docker", "nvidia")),
     ("KUBERNETES", ("kubectl", "minikube")),
-    ("AI AGENT EXTENSIONS", ("rtk", "skills-cli", "ponytail")),
+    ("AI AGENT EXTENSIONS", ("rtk", "skills-cli", "rulesync", "ponytail")),
 )
 DEPENDENCIES = {"powerlevel10k": ("zsh",), "nvidia": ("docker",)}
 BINS = {
@@ -45,7 +46,7 @@ BINS = {
     "bat-fd": ("bat", "batcat"), "docker": ("docker",),
     "nvidia": ("nvidia-ctk",), "kubectl": ("kubectl",),
     "minikube": ("minikube",), "direnv": ("direnv",),
-    "rtk": ("rtk",), "skills-cli": ("skills",),
+    "rtk": ("rtk",), "skills-cli": ("skills",), "rulesync": ("rulesync",),
     "tmux": ("tmux",), "btop": ("btop",), "gh": ("gh",), "jq": ("jq",),
 }
 ORDER = tuple(code for code, _ in COMPONENTS)
@@ -53,6 +54,8 @@ ORDER = tuple(code for code, _ in COMPONENTS)
 
 def executable(name: str) -> bool:
     home = Path.home()
+    if name == "rulesync" and (home / ".rulesync/bin/rulesync").is_file() and os.access(home / ".rulesync/bin/rulesync", os.X_OK):
+        return True
     return bool(shutil.which(name) or any(
         (home / sub / name).is_file() and os.access(home / sub / name, os.X_OK)
         for sub in (".local/bin", ".cargo/bin")

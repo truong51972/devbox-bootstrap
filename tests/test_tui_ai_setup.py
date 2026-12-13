@@ -12,13 +12,14 @@ class AgentSetupTests(unittest.TestCase):
     def test_preset_is_codex_only_and_no_individual_skills(self):
         keys = agent_setup.DEFAULT
         self.assertIn("codex", keys)
-        self.assertTrue({"rtk", "skills-cli", "ponytail"} <= set(keys))
+        self.assertTrue({"rtk", "skills-cli", "rulesync", "ponytail"} <= set(keys))
         self.assertFalse(any(k.startswith("skill:") for k in agent_setup.BY_KEY))
         self.assertIn("graphify", agent_setup.BY_KEY)
         self.assertIn("agy", agent_setup.BY_KEY)
         self.assertFalse(set(keys) & {"claude", "copilot", "opencode", "gemini", "agy"})
         self.assertNotIn("--all", agent_setup.plan(keys).command)
         self.assertEqual(agent_setup.selection(("graphify",)), ("graphify",))
+        self.assertEqual(agent_setup.selection(("rulesync",)), ("rulesync",))
         with self.assertRaises(ValueError):
             agent_setup.selection(("skill:context-management",))
         self.assertEqual(agent_setup.selection(("copilot",)), ("copilot",))

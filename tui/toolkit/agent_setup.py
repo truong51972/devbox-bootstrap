@@ -6,7 +6,7 @@ import shutil
 from .workflows import Workflow
 
 ROOT = Path(__file__).resolve().parents[2]
-EXTENSIONS = frozenset(("rtk", "ponytail", "skills-cli"))
+EXTENSIONS = frozenset(("rtk", "ponytail", "skills-cli", "rulesync"))
 @dataclass(frozen=True)
 class SetupItem:
     key: str
@@ -25,6 +25,7 @@ ITEMS = (
     SetupItem("agy", "Antigravity CLI", "AGENT CLIS", "Official Antigravity CLI; user-local installer.", False, "agy"),
     SetupItem("rtk", "RTK", "AGENT TOOLS", "Configure token optimization for Codex only.", True, "rtk"),
     SetupItem("skills-cli", "Skills CLI", "AGENT TOOLS", "User-local Vercel Skills CLI.", True, "skills"),
+    SetupItem("rulesync", "Rulesync", "AGENT TOOLS", "Official standalone binary; agent configuration is unchanged.", True, "rulesync"),
     SetupItem("ponytail", "Ponytail", "AGENT TOOLS", "Install Codex plugin with lifecycle hooks.", True),
     SetupItem("graphify", "Graphify", "AGENT TOOLS", "Codebase graph CLI; isolated uv tool.", False, "graphify"),
 )
@@ -50,7 +51,14 @@ def plan(keys):
                     "Upstream plugins may install executable hooks; review before enabling.")
 
 
+def executable_path(item):
+    path = shutil.which(item.executable) if item.executable else None
+    if not path and item.key == "rulesync":
+        path = shutil.which(str(Path.home() / ".rulesync/bin/rulesync"))
+    return path
+
+
 def state(item):
     if not item.executable:
         return "Not checked"
-    return "Installed" if shutil.which(item.executable) else "Missing"
+    return "Installed" if executable_path(item) else "Missing"

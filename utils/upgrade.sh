@@ -305,6 +305,26 @@ upgrade_rtk() {
     [[ "$before" == "$after" ]] || UPGRADE_CHANGED=1
 }
 
+upgrade_rulesync() {
+    local binary="$HOME/.rulesync/bin/rulesync" active before after
+    active="$(rulesync_binary || true)"
+    [[ -n "$active" ]] || return 0
+    if [[ "$active" != "$binary" ]] || ! managed_binary_matches rulesync "$binary"; then
+        warn 'Rulesync is externally managed or differs from the recorded binary; refusing replacement.'
+        UPGRADE_BLOCKED=1
+        return 0
+    fi
+    UPGRADE_FOUND=1
+    if (( BOOTSTRAP_DRY_RUN )); then
+        log '[dry-run] Would refresh Rulesync with the official installer'
+        return 0
+    fi
+    before="$("$binary" --version)" || return 1
+    install_rulesync_release || return 1
+    after="$("$binary" --version)" || return 1
+    [[ "$before" == "$after" ]] || UPGRADE_CHANGED=1
+}
+
 upgrade_skills_cli() {
     local package="$HOME/.local/lib/node_modules/skills/package.json" before after
     if [[ ! -f "$package" || ! -x "$HOME/.local/bin/skills" ]]; then
@@ -375,6 +395,7 @@ upgrade_component() {
         minikube) upgrade_minikube ;;
         rtk) upgrade_rtk ;;
         skills-cli) upgrade_skills_cli ;;
+        rulesync) upgrade_rulesync ;;
         ponytail)
             if compgen -G "$HOME/.local/state/devbox-bootstrap/agent-extensions/ponytail-*" > /dev/null; then
                 UPGRADE_FOUND=1
@@ -411,7 +432,7 @@ upgrade_main() {
     if (( BOOTSTRAP_DRY_RUN )); then
         log '[dry-run] No package lists, downloads or files will be changed.'
     fi
-    for component in zsh powerlevel10k uv keychain zoxide fzf ripgrep bat-fd docker nvidia kubectl minikube direnv rtk skills-cli ponytail tmux btop gh jq; do
+    for component in zsh powerlevel10k uv keychain zoxide fzf ripgrep bat-fd docker nvidia kubectl minikube direnv rtk skills-cli rulesync ponytail tmux btop gh jq; do
         if [[ -n "$ONLY_COMPONENTS" && ",$ONLY_COMPONENTS," != *",$component,"* ]]; then
             continue
         fi

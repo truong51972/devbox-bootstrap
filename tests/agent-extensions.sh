@@ -27,4 +27,7 @@ bash setup-ubuntu.sh --dry-run --only rtk,ponytail --agents agy >/dev/null
 [[ "$output" == *'Would run: installers/rtk.sh'* ]]
 [[ "$output" == *'Would run: installers/skills-cli.sh'* ]]
 [[ "$output" == *'Would run: installers/ponytail.sh'* ]]
+output="$(bash setup-ubuntu.sh --dry-run --only rulesync)"
+[[ "$output" == *'Would run: installers/rulesync.sh'* ]]
+expect_fail '--agents requires RTK or Ponytail' --dry-run --only rulesync --agents codex
 echo 'Agent extensions CLI tests passed.'

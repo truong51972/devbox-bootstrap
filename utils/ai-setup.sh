@@ -9,7 +9,7 @@ shift
 declare -A selected=()
 for key in "$@"; do
     case "$key" in
-        codex|claude|copilot|opencode|gemini|agy|graphify|rtk|skills-cli|ponytail) ;;
+        codex|claude|copilot|opencode|gemini|agy|graphify|rtk|skills-cli|rulesync|ponytail) ;;
         *) echo "Unsupported AI setup item: $key" >&2; exit 2 ;;
     esac
     [[ -z "${selected[$key]:-}" ]] || { echo "Duplicate item: $key" >&2; exit 2; }
@@ -63,6 +63,7 @@ install_cli copilot @github/copilot
 install_cli opencode @opencode/cli
 install_cli gemini @google/gemini-cli
 if [[ -n "${selected[skills-cli]:-}" ]]; then bash "$root/setup-ubuntu.sh" --only skills-cli; fi
+if [[ -n "${selected[rulesync]:-}" ]]; then bash "$root/setup-ubuntu.sh" --only rulesync; fi
 if [[ -n "${selected[rtk]:-}" ]]; then bash "$root/setup-ubuntu.sh" --only rtk --agents codex; fi
 if [[ -n "${selected[ponytail]:-}" ]]; then bash "$root/setup-ubuntu.sh" --only ponytail --agents codex; fi
 if [[ -n "${selected[graphify]:-}" ]]; then

@@ -16,7 +16,7 @@ import sys
 from tui.catalog import COMPONENTS, GROUPS, BINS, DEPENDENCIES, inventory
 from tui.inventory_detail import APT
 from tui.backend import ROOT, build_command
-from .agent_setup import ITEMS, EXTENSIONS, selection
+from .agent_setup import ITEMS, EXTENSIONS, selection, executable_path
 from .agents import agent_matrix
 from . import ai_resource_updates as ai_updates
 from . import binary_adoption
@@ -25,7 +25,7 @@ from . import installed_managers
 NPM = {"codex": "@openai/codex", "claude": "@anthropic-ai/claude-code",
        "copilot": "@github/copilot", "opencode": "@opencode/cli",
        "gemini": "@google/gemini-cli", "skills-cli": "skills"}
-RELEASES = {"uv": "astral-sh/uv", "minikube": "kubernetes/minikube", "rtk": "rtk-ai/rtk"}
+RELEASES = {"uv": "astral-sh/uv", "minikube": "kubernetes/minikube", "rtk": "rtk-ai/rtk", "rulesync": "dyoshikawa/rulesync"}
 VERSION = re.compile(r"(?<![\w.])v?(\d+\.\d+\.\d+)(?![\w.+-])")
 TTL = 900
 
@@ -131,7 +131,7 @@ def local_rows(scope):
     if scope == "ai":
         rows = []
         for item in ITEMS:
-            path = shutil.which(item.executable) if item.executable else ""
+            path = executable_path(item)
             if item.key == "ponytail":
                 state = "Checking"
             elif item.key == "rtk":
@@ -279,7 +279,8 @@ def release_probe(row):
         owned = path == Path.home() / ".local/bin/uv" and path.is_file() and not path.is_symlink()
     else:
         receipt = Path.home() / ".local/state/devbox-bootstrap/managed" / (key + ".sha256")
-        expected = Path.home() / ".local/bin/rtk" if key == "rtk" else Path("/usr/local/bin") / key
+        expected = (Path.home() / ".rulesync/bin/rulesync" if key == "rulesync" else
+                    Path.home() / ".local/bin/rtk" if key == "rtk" else Path("/usr/local/bin") / key)
         try:
             owned = path == expected and path.is_file() and not path.is_symlink() and not receipt.is_symlink() and receipt.stat().st_size <= 256
             if owned:
