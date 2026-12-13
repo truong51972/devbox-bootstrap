@@ -20,7 +20,7 @@ Components:
   zsh, powerlevel10k, uv, keychain, zoxide,
   fzf, ripgrep, bat-fd, direnv,
   docker, nvidia, kubectl, minikube, clean,
-  rtk, skills-cli, ponytail, tmux, btop, gh, jq
+  rtk, skills-cli, rulesync, ponytail, tmux, btop, gh, jq
 
 Examples:
   bash setup-ubuntu.sh --preflight
@@ -83,7 +83,7 @@ if [[ -n "$ONLY_COMPONENTS" ]]; then
     IFS=',' read -r -a requested <<< "$ONLY_COMPONENTS"
     for component in "${requested[@]}"; do
         case "$component" in
-            zsh|powerlevel10k|uv|keychain|zoxide|fzf|ripgrep|bat-fd|direnv|docker|nvidia|kubectl|minikube|clean|rtk|skills-cli|ponytail|tmux|btop|gh|jq) ;;
+            zsh|powerlevel10k|uv|keychain|zoxide|fzf|ripgrep|bat-fd|direnv|docker|nvidia|kubectl|minikube|clean|rtk|skills-cli|rulesync|ponytail|tmux|btop|gh|jq) ;;
             *) printf 'Unknown component: %s\n' "$component" >&2; exit 2 ;;
         esac
     done
@@ -246,6 +246,7 @@ verify_component() {
                 return 1
             fi ;;
         skills-cli) verify_binary "$component" skills || return 1 ;;
+        rulesync) "$(rulesync_binary)" --version || return 1 ;;
         ponytail)
             local inventory_python="$SCRIPT_DIR/.venv/bin/python"
             [[ -x "$inventory_python" ]] || inventory_python=python3
@@ -391,6 +392,7 @@ run_component minikube 'Install Minikube (local Kubernetes)?' minikube.sh
 run_component direnv 'Install direnv?' direnv.sh
 run_component rtk 'Install RTK (token optimizer)?' rtk.sh
 run_component skills-cli 'Install Skills CLI (Node.js required)?' skills-cli.sh
+run_component rulesync 'Install Rulesync (standalone CLI)?' rulesync.sh
 run_component ponytail 'Install Ponytail for selected agents?' ponytail.sh
 run_component tmux 'Install tmux?' tmux.sh
 run_component btop 'Install btop?' btop.sh

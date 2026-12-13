@@ -89,4 +89,38 @@ upgrade_rtk
 [[ "$UPGRADE_BLOCKED" == 1 ]]
 [[ "$UPGRADE_FOUND" == 0 ]]
 
+# Rulesync: simulate the upstream installer, verify default path and ownership,
+# then confirm that a repeated install does not fetch or modify hooks.
+source utils/utils.sh
+export BOOTSTRAP_TARGET_SHELL=bash
+unset RULESYNC_HOME RULESYNC_VERSION
+curl() {
+    printf 'rulesync installer fetched\n' >> "$DEVBOX_LOG"
+    local output=""
+    while (( $# )); do
+        if [[ "$1" == -o ]]; then output="$2"; shift; fi
+        shift
+    done
+    cat > "$output" <<'EOF'
+#!/usr/bin/env bash
+set -e
+[[ -z "${RULESYNC_HOME:-}" ]]
+mkdir -p "$HOME/.rulesync/bin"
+printf '#!/bin/sh\necho rulesync 1.2.3\n' > "$HOME/.rulesync/bin/rulesync"
+chmod +x "$HOME/.rulesync/bin/rulesync"
+EOF
+}
+: > "$DEVBOX_LOG"
+source installers/rulesync.sh
+managed_binary_matches rulesync "$HOME/.rulesync/bin/rulesync"
+grep -Fq '# Rulesync standalone CLI' "$HOME/.bashrc"
+source installers/rulesync.sh
+[[ "$(grep -c 'rulesync installer fetched' "$DEVBOX_LOG")" == 1 ]]
+[[ ! -e "$HOME/.codex/hooks.json" && ! -e "$HOME/.rulesync/hooks.jsonc" ]]
+rm -f "$HOME/.local/state/devbox-bootstrap/managed/rulesync.sha256"
+UPGRADE_BLOCKED=0
+UPGRADE_FOUND=0
+upgrade_rulesync
+[[ "$UPGRADE_BLOCKED" == 1 && "$UPGRADE_FOUND" == 0 ]]
+[[ "$(grep -c 'rulesync installer fetched' "$DEVBOX_LOG")" == 1 ]]
 echo 'Agent extension stub installer tests passed.'

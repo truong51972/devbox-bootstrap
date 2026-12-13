@@ -111,6 +111,11 @@ doctor_main() {
     doctor_bin Minikube minikube
 
     doctor_bin 'Skills CLI' skills
+    if rulesync_binary >/dev/null; then
+        log '[OK]   Rulesync: executable available'
+    else
+        log '[MISS] Rulesync: executable not found'
+    fi
     local inventory_python="$SCRIPT_DIR/.venv/bin/python"
     [[ -x "$inventory_python" ]] || inventory_python=python3
     if command -v "$inventory_python" >/dev/null 2>&1; then

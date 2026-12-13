@@ -110,6 +110,7 @@ DESCRIPTIONS = {
     "direnv": "Directory-specific environment variables.",
     "rtk": "Compresses command output to save tokens.",
     "skills-cli": "Vercel Skills CLI; requires Node.js >= 22.20 and npm.",
+    "rulesync": "Official standalone agent configuration CLI; no automatic hook generation.",
     "ponytail": "Coding-agent plugin for concise workflows.",
     "tmux": "Persistent terminal sessions.",
     "btop": "Interactive resource monitor.",
@@ -1565,7 +1566,7 @@ class DevboxTUI(ToolkitScreens, DevboxViews):
         timestamp = datetime.now(timezone.utc).isoformat()
         try:
             # User-scoped AI extensions never need the preflight sudo prompt.
-            needs_sudo = any(code not in {"rtk", "skills-cli", "ponytail"} for code in selected)
+            needs_sudo = any(code not in {"rtk", "skills-cli", "rulesync", "ponytail"} for code in selected)
             if action == "clean":
                 needs_sudo = any(CLEANER_ITEMS[key].sudo for key in selected)
             if sudo_required is not None:

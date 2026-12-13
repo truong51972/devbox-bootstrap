@@ -191,9 +191,9 @@ Each optional component is prompted separately and defaults to **No**. Powerleve
 
 ## AI agent extensions (P0)
 
-Devbox offers three optional, **user-scoped** components: **RTK** (rtk-ai token
+Devbox offers four optional, **user-scoped** components: **RTK** (rtk-ai token
 optimizer), **Skills CLI** (Vercel Labs `skills` manager), and **Ponytail**
-(DietrichGebert upstream plugins). No agent hooks or plugins are enabled
+(DietrichGebert upstream plugins), and **Rulesync** (standalone configuration CLI). No agent hooks or plugins are enabled
 unless you explicitly select targets in the TUI confirmation screen or pass
 `--agents` from the Bash CLI.
 
@@ -205,6 +205,7 @@ devbox
 devbox --only rtk,skills-cli,ponytail --agents codex,claude
 devbox --only rtk --agents codex,opencode
 devbox --only skills-cli
+devbox --only rulesync
 devbox --dry-run --only rtk,ponytail --agents codex
 
 # Read-only diagnostics / upgrades:
@@ -255,7 +256,7 @@ panel lists every supported agent with its individual status. The Doctor
 continues to report only installation receipts; it is not a live integration
 check. `--doctor` is read-only and cannot validate all
 third-party plugin states. `--upgrade` only updates Devbox-owned RTK and
-Skills CLI installations **with ownership receipts**; any pre-existing
+Skills CLI and Rulesync installations **with ownership receipts**; any pre-existing
 user-local binaries are preserved and remain externally managed. Ponytail
 updates remain under the agent's own
 plugin manager. This P0 release intentionally does not provide automatic
@@ -265,6 +266,8 @@ will remove any external hooks when uninstalling the binary.
 Official sources: https://github.com/rtk-ai/rtk ,
 https://github.com/vercel-labs/skills ,
 https://github.com/DietrichGebert/ponytail .
+
+Rulesync uses the [official standalone installer](https://rulesync.dyoshikawa.com/getting-started/installation.html) at its default `~/.rulesync/bin/rulesync` location (no npm, npx or sudo). The upstream installer verifies the release checksum. Devbox adds the default bin directory to the active Bash/Zsh PATH if needed, preserves pre-existing installations, and records newly installed binaries for explicit `devbox --upgrade --only rulesync`. It never runs `rulesync init` or `generate` or modifies agent hooks. Restart your shell before using `rulesync --version`.
 
 ## Developer Cleaner
 
@@ -381,7 +384,7 @@ The compatibility job runs Python tests on Ubuntu 22.04 and 24.04; the main job 
 
 ## AI Agents setup
 
-Open **AI Agents → Setup AI agents**. The recommended preset (press `a`) selects Codex, RTK, Ponytail, Skills CLI, and no individual skills. Other coding agent CLIs are optional and never selected by the preset. Space toggles items, Enter reviews the exact plan, and Yes applies it. Dependencies are included automatically. Integrations target Codex globally; use the existing per-agent integration actions for other agents. Existing executable installations are preserved. OpenCode 2 and Antigravity CLI (`agy`) are optional installable resources. Existing OpenCode installations are preserved; verified npm OpenCode 1 installations update only through their original package. AGY uses Google's native installer; Devbox enables native updates only for installations with a matching ownership receipt.
+Open **AI Agents → Setup AI agents**. The recommended preset (press `a`) selects Codex, RTK, Ponytail, Skills CLI, Rulesync, and no individual skills. Other coding agent CLIs are optional and never selected by the preset. Space toggles items, Enter reviews the exact plan, and Yes applies it. Dependencies are included automatically. Integrations target Codex globally; use the existing per-agent integration actions for other agents. Existing executable installations are preserved. OpenCode 2 and Antigravity CLI (`agy`) are optional installable resources. Existing OpenCode installations are preserved; verified npm OpenCode 1 installations update only through their original package. AGY uses Google's native installer; Devbox enables native updates only for installations with a matching ownership receipt.
 
 ```bash
 devbox agent setup                            # preview preset

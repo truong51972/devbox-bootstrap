@@ -190,3 +190,45 @@ trusted_github_origin() {
 
 # Check destination existence even if PATH does not expose the binary.
 binary_destination_exists() { [[ -e "$1" || -L "$1" ]]; }
+
+# Rulesync's official standalone installer owns the default ~/.rulesync/bin path.
+rulesync_binary() {
+    if command -v rulesync >/dev/null 2>&1; then
+        command -v rulesync
+    elif [[ -x "$HOME/.rulesync/bin/rulesync" ]]; then
+        printf '%s\n' "$HOME/.rulesync/bin/rulesync"
+    else
+        return 1
+    fi
+}
+
+install_rulesync_release() {
+    local tmp binary="$HOME/.rulesync/bin/rulesync"
+    command -v curl >/dev/null 2>&1 || { die 'Rulesync requires curl.'; return 1; }
+    tmp="$(mktemp -d)" || return 1
+    # The upstream installer downloads and verifies the published SHA-256 checksum.
+    if ! curl -fsSL --retry 3 --connect-timeout 10 --max-time 60 \
+        https://github.com/dyoshikawa/rulesync/releases/latest/download/install.sh -o "$tmp/install.sh" ||
+        ! env -u RULESYNC_HOME -u RULESYNC_VERSION timeout 300 bash "$tmp/install.sh"; then
+        rm -rf -- "$tmp"
+        die 'Official Rulesync installer failed.'; return 1
+    fi
+    rm -rf -- "$tmp"
+    [[ -f "$binary" && ! -L "$binary" && -x "$binary" ]] &&
+        "$binary" --version || { die 'Rulesync verification failed.'; return 1; }
+    record_managed_binary rulesync "$binary"
+}
+
+configure_rulesync_path() {
+    local rc
+    case ":${PATH}:" in
+        *":$HOME/.rulesync/bin:"*) return 0 ;;
+    esac
+    if rc="$(shell_rc_file)"; then
+        append_if_not_exists_in_script '# Rulesync standalone CLI' \
+            'case ":$PATH:" in *":$HOME/.rulesync/bin:"*) ;; *) export PATH="$PATH:$HOME/.rulesync/bin" ;; esac' "$rc"
+    else
+        warn 'Add $HOME/.rulesync/bin to PATH manually.'
+    fi
+    export PATH="$PATH:$HOME/.rulesync/bin"
+}
